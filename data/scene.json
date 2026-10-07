@@ -1,0 +1,18 @@
+{
+    "carFadeIn": 300,
+    "carFadeOut": 400,
+    "uiEnterDelay": 1000,
+    "uiFadeIn": 450,
+    "uiFadeOut": 250,
+    "previewDistance": 6,
+    "camGlideIn": 1300,
+    "camGlideOut": 900,
+    "carReveal": 900,
+    "showroomLights": true,
+    "lightIntensity": 1,
+    "swapFadeDelay": 250,
+    "swapFade": 700,
+    "storeScene": true,
+    "storeGlideIn": 1100,
+    "storeFade": 700
+}

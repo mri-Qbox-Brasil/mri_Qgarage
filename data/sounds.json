@@ -1,0 +1,39 @@
+{
+    "enabled": true,
+    "open": {
+        "name": "CHARACTER_SELECT",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "close": {
+        "name": "BACK",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "navigate": {
+        "name": "NAV_LEFT_RIGHT",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "tab": {
+        "name": "NAV_UP_DOWN",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "select": {
+        "name": "SELECT",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "back": {
+        "name": "BACK",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "confirm": {
+        "name": "SELECT",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "success": {
+        "name": "YES",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    },
+    "error": {
+        "name": "ERROR",
+        "set": "HUD_FRONTEND_DEFAULT_SOUNDSET"
+    }
+}

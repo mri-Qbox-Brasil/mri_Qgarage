@@ -1,0 +1,332 @@
+utils = {}
+utils.string = {}
+
+local server = IsDuplicityVersion()
+
+---@param rot vector3
+local RotationToDirection = function(rot)
+    local rotZ = math.rad(rot.z)
+    local rotX = math.rad(rot.x)
+    local cosOfRotX = math.abs(math.cos(rotX))
+    return vector3(-math.sin(rotZ) * cosOfRotX, math.cos(rotZ) * cosOfRotX, math.sin(rotX))
+end
+
+function utils.string.trim(s)
+    if not s or type(s) ~= 'string' then return end
+    local trimmed = s:gsub('^%s*(.-)%s*$', '%1')
+    return trimmed
+end
+
+function utils.string.isEmpty(s)
+    return s:match("^%s*$")
+end
+
+function utils.raycastCam(distance)
+    local camRot = GetGameplayCamRot()
+    local camPos = GetGameplayCamCoord()
+    local dir = RotationToDirection(camRot)
+    local dest = camPos + (dir * distance)
+    local ray = StartShapeTestRay(camPos, dest, 17, -1, 0)
+    local _, hit, endPos = GetShapeTestResult(ray)
+    if hit == 0 then endPos = dest end
+    local inwater, watercoords = TestProbeAgainstWater(camPos.x, camPos.y, camPos.z, endPos.x, endPos.y, endPos.z)
+    return hit, endPos, inwater, watercoords
+end
+
+function utils.notify(msg, type, duration)
+    lib.notify({
+        description = msg,
+        type = type,
+        duration = duration or 5000
+    })
+end
+
+local shownText = nil -- last interaction text, so the garage screen can hide it and bring it back
+local textSuspended = false
+
+local function showText(text, icon)
+    lib.showTextUI(text, {
+        position = "right-center",
+        icon = icon or '',
+        style = {
+            borderRadius = 5,
+        }
+    })
+end
+
+function utils.drawtext (type, text, icon)
+    if type == 'show' then
+        shownText = { text = text, icon = icon }
+        if not textSuspended then showText(text, icon) end
+    elseif type == 'hide' then
+        shownText = nil
+        lib.hideTextUI()
+    end
+end
+
+--- Hide the interaction text while the garage screen is open
+function utils.drawtextSuspend()
+    textSuspended = true
+    if shownText then lib.hideTextUI() end
+end
+
+function utils.drawtextResume()
+    textSuspended = false
+    if shownText then showText(shownText.text, shownText.icon) end
+end
+
+local uiSounds -- data/sounds.json, loaded on first use
+
+--- Native GTA frontend sound for a garage UI moment (open, navigate, confirm, error...)
+---@param kind string key in data/sounds.json
+function utils.uiSound(kind)
+    uiSounds = uiSounds or lib.loadJson('data.sounds') or {}
+    if uiSounds.enabled == false then return end
+    local s = uiSounds[kind]
+    if type(s) ~= 'table' or not s.name or not s.set then return end
+    PlaySoundFrontend(-1, s.name, s.set, true)
+end
+
+function utils.createMenu( data )
+    lib.registerContext(data)
+    lib.showContext(data.id)
+end
+
+utils.previewCam = nil
+
+---@param opts table? passed to the orbit cam (easeIn, radius...)
+function utils.createPreviewCam(vehicle, opts)
+    if not DoesEntityExist(vehicle) then return end
+    if Config.DisableVehicleCamera then return end
+
+    -- Delegated to the showroom auto-orbit module (client-only, lazy require).
+    local cam = require 'modules.lib.cam'
+    utils.previewCam = cam.create(vehicle, opts)
+end
+
+---@param easeOut number? ms back to gameplay
+---@param glideOut number? ms gliding back to the gameplay camera
+---@param wait boolean? block until it is back
+function utils.destroyPreviewCam(_, enterVehicle, glideOut, wait)
+    if not utils.previewCam then return end
+
+    if enterVehicle then
+        DoScreenFadeOut(500)
+        Wait(1000)
+        DoScreenFadeIn(500)
+    end
+
+    local cam = require 'modules.lib.cam'
+    utils.previewCam = nil
+    cam.destroy(glideOut, wait)
+end
+
+function utils.createTargetPed(model, coords, options)
+    local newoptions = {}
+    local qbtd = nil --- qb-target distance options
+    
+    lib.requestModel(model, 150000)
+    local ped = CreatePed(0, model, coords.x, coords.y, coords.z - 1, coords.w, false, false)
+    SetEntityInvincible(ped, true)
+    SetBlockingOfNonTemporaryEvents(ped, true)
+    FreezeEntityPosition(ped, true)
+
+    if type(options) == "table" and #options > 0 then
+        for i=1, #options do
+            local data = options[i]
+            local opt = {
+                name = data.name,
+                label = data.label,
+                icon = data.icon,
+            }
+            if Config.Target == "ox" then
+                opt.groups = data.groups
+                opt.distance = data.distance
+                opt.onSelect = data.action
+            elseif Config.Target == "qb" then
+                opt.job = data.groups
+                opt.gang = data.groups
+                opt.action = data.action
+            end
+            qbtd = data.distance
+            newoptions[#newoptions+1] = opt
+        end
+    end
+
+    if #newoptions > 0 then
+        if Config.Target == "ox" then
+            exports.ox_target:addLocalEntity(ped, newoptions)
+        elseif Config.Target == "qb" then
+            local param = {
+                options = newoptions,
+                distance = qbtd
+            }
+            exports['qb-target']:AddTargetEntity(ped, param)
+        end
+    end
+
+    return ped
+end
+
+function utils.removeTargetPed(entity, label)
+    if DoesEntityExist(entity) then
+        if Config.Target == "ox" then
+            exports.ox_target:removeLocalEntity(entity, label)
+            DeleteEntity(entity)
+        elseif Config.Target == "qb" then
+            exports['qb-target']:RemoveTargetEntity(entity, label)
+            DeleteEntity(entity)
+        end
+    end
+end
+
+function utils.getColorLevel(level)
+    if not level then return end
+    return level < 25 and "red" or level >= 25 and level < 50 and  "#E86405" or level >= 50 and level < 75 and "#E8AC05" or level >= 75 and "green"
+end
+
+function utils.getPlate ( vehicle )
+    if not DoesEntityExist(vehicle) then return end
+    local vehPlate = GetVehicleNumberPlateText(vehicle)
+    return utils.string.trim(vehPlate)
+end
+
+function utils.getCategoryByClass ( vehType )
+    local class = {
+        [8] = "motorcycle",
+        [13] = "cycles",
+        [14] = "boat",
+        [15] = "helicopter",
+        [16] = "planes",
+    }
+    return class[vehType] or "car"
+end
+
+
+function utils.setFuel(vehicle, fuel)
+    Wait(100)
+    if Config.FuelScript == "ox_fuel" then
+        Entity(vehicle).state.fuel = fuel or 100
+    elseif GetResourceState(Config.FuelScript) == 'started' then
+        exports[Config.FuelScript]:SetFuel(vehicle, fuel or 100)
+    end
+end
+
+function utils.getFuel(vehicle)
+    if Config.FuelScript == "ox_fuel" then
+        local s = Entity(vehicle).state
+        return (s and s.fuel) or 100
+    elseif GetResourceState(Config.FuelScript) == 'started' then
+        return exports[Config.FuelScript]:GetFuel(vehicle)
+    end
+    return 100
+end
+
+--- The entity reaches this client some time after the server creates it
+---@return number? vehicle
+local function waitForNetVehicle(netId)
+    local arrived = pcall(lib.waitFor, function()
+        if NetworkDoesEntityExistWithNetworkId(netId) then return true end
+    end, nil, 10000)
+    if not arrived then
+        utils.notify(locale('garage.spawn_failed'), 'error')
+        return
+    end
+    local veh = NetworkGetEntityFromNetworkId(netId)
+    SetVehicleHasBeenOwnedByPlayer(veh, true)
+    SetVehicleNeedsToBeHotwired(veh, false)
+    SetVehRadioStation(veh, 'OFF')
+    return veh
+end
+
+--- Take a stored vehicle out through the server (model, props and state come from the database)
+---@param req {plate: string, garage: string?, coords: vector4, depot: boolean?, vehClass: number?, warp: boolean?, police: boolean?}
+---@return number? vehicle
+---@return table? info {plate, fuel, deformation, vehicle_name, keysIn}
+function utils.takeOutVehicle ( req )
+    local netId, info = lib.callback.await('mri_Qgarage:cb_server:takeOutVehicle', false, req)
+    if not netId then
+        utils.notify(info or locale('garage.spawn_failed'), 'error')
+        return
+    end
+    local veh = waitForNetVehicle(netId)
+    if veh then return veh, info end
+end
+
+--- Spawn a plateless vehicle (service garage list or job shop) through the server
+---@param model string
+---@param coords vector4
+---@param garage string? service garage that lists the model
+---@return number? vehicle
+function utils.createPlyVeh ( model, coords, garage )
+    local netId, err = lib.callback.await('mri_Qgarage:server:spawnVehicle', false, model, coords, garage)
+    if not netId then
+        utils.notify(err or locale('garage.spawn_failed'), 'error')
+        return
+    end
+    return waitForNetVehicle(netId)
+end
+
+--- Spawn a LOCAL preview/display vehicle (visual-only, for this client). Never
+--- networked: showroom/display cars don't need it, and client-side networked
+--- entities are discouraged under OneSync. Persistent world cars go through
+--- createPlyVeh (server-side spawn). The `network` arg is accepted but ignored.
+function utils.createPreviewVeh ( model, coords, cb )
+    lib.requestModel(model, 150000)
+    local veh = CreateVehicle(model, coords.x, coords.y, coords.z, coords.w, false, false)
+    SetVehicleHasBeenOwnedByPlayer(veh, true)
+    SetVehicleNeedsToBeHotwired(veh, false)
+    SetVehRadioStation(veh, 'OFF')
+    SetModelAsNoLongerNeeded(model)
+    if cb then cb(veh) else return veh end
+end
+
+function utils.garageType ( data )
+    local result = ""
+    for i=1, #data do
+        local class = data[i]
+        result = result .. ("%s%s"):format(class, data[i + 1] and ", " or "")
+    end
+    return result
+end
+
+function utils.GangCheck ( data )
+    local configGang = data.gang
+    local playergang = fw.player.gang
+    local allowed = false
+    if type(configGang) == 'table' then
+        local grade = configGang[playergang.name]
+        allowed = grade and playergang.grade >= grade
+    elseif type(configGang) == 'string' then
+        if playergang.name == configGang then
+            allowed = true
+        end
+    end
+    return allowed
+end
+
+function utils.JobCheck ( data )
+    local configJob = data.job
+    local playerjob = fw.player.job
+    local allowed = false
+
+    if type(configJob) == 'table' then
+        local grade = configJob[playerjob.name]
+        allowed = grade and playerjob.grade >= grade
+    elseif type(configJob) == 'string' then
+        if playerjob.name == configJob then
+            allowed = true
+        end
+    end
+    return allowed
+end
+
+if server then
+    function utils.notify(src, msg, type, duration)
+        lib.notify(src, {
+            description = msg,
+            type = type,
+            duration = duration or 5000
+        })
+    end
+end
