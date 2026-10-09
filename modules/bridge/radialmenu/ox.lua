@@ -11,11 +11,11 @@ function radFunc.create(data)
             icon = data.icon,
             onSelect = function ()
                 if data.id == "open_garage" and not cache.vehicle then
-                    exports.mri_Qgarage:openMenu(data.args)
+                    QG.garage.open(data.args)
                 elseif data.id == "store_veh" then
-                    exports.mri_Qgarage:storeVehicle(data.args)
+                    QG.garage.store(data.args)
                 elseif data.id == "open_garage_pi" then
-                    exports.mri_Qgarage:openpoliceImpound(data.args)
+                    QG.impound.open(data.args)
                 end
             end
         },

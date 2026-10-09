@@ -238,6 +238,7 @@ local function waitForNetVehicle(netId)
     SetVehRadioStation(veh, 'OFF')
     return veh
 end
+utils.awaitNetVehicle = waitForNetVehicle
 
 --- Take a stored vehicle out through the server (model, props and state come from the database)
 ---@param req {plate: string, garage: string?, coords: vector4, depot: boolean?, vehClass: number?, warp: boolean?, police: boolean?}
@@ -250,10 +251,47 @@ function utils.takeOutVehicle ( req )
         return
     end
     local veh = waitForNetVehicle(netId)
-    if veh then return veh, info end
+    -- the server keeps the take out pending until this confirm, and puts the car back without it
+    if not veh then
+        TriggerServerEvent('mri_Qgarage:server:takeOutCancel')
+        return
+    end
+    local confirmed, err = lib.callback.await('mri_Qgarage:cb_server:takeOutConfirm', false, netId)
+    if not confirmed then
+        utils.notify(err or locale('garage.spawn_failed'), 'error')
+        return
+    end
+    return veh, info
 end
 
---- Spawn a plateless vehicle (service garage list or job shop) through the server
+--- Keys for a car the player owns, given once: mri_Qcarkeys also hooks vehiclekeys:client:SetOwner
+---@param plate string
+---@param keyInside boolean? stored with the key in the ignition: it comes back inside, not in the pocket
+---@param waitMs number? wait until mri_Qcarkeys registers the key (it checks it the moment the player sits)
+function utils.giveKeys(plate, keyInside, waitMs)
+    plate = utils.string.trim(plate)
+    if GetResourceState('mri_Qcarkeys') == 'started' then
+        if not Config.GiveKeys.onspawn or keyInside or exports.mri_Qcarkeys:HavePermanentKey(plate) then return end
+        exports.mri_Qcarkeys:GiveKeyItem(plate)
+        local deadline = GetGameTimer() + (waitMs or 0)
+        while GetGameTimer() < deadline and not exports.mri_Qcarkeys:HavePermanentKey(plate) do Wait(50) end
+    elseif Config.GiveKeys.tempkeys then
+        TriggerEvent('vehiclekeys:client:SetOwner', plate)
+    end
+end
+
+--- A stored car just taken out: fuel, dents, key state and keys as they were saved
+---@param veh number
+---@param info {plate: string, fuel: number?, deformation: table?, keysIn: boolean?}
+function utils.handVehicle(veh, info)
+    SetVehicleOnGroundProperly(veh)
+    utils.setFuel(veh, info.fuel or 100)
+    if info.deformation then (require 'modules.lib.deformation').set(veh, info.deformation) end
+    if info.keysIn ~= nil then Entity(veh).state:set('keysIn', info.keysIn == true, true) end
+    utils.giveKeys(info.plate or GetVehicleNumberPlateText(veh), info.keysIn == true)
+end
+
+--- Spawn a plateless vehicle (service garage list) through the server
 ---@param model string
 ---@param coords vector4
 ---@param garage string? service garage that lists the model

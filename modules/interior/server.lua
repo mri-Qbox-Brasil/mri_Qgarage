@@ -4,8 +4,6 @@
 --- ambient NPCs/traffic. Display vehicles are spawned client-side (local), so
 --- nothing here needs to touch the world entity pool.
 
-local ROUTING_BUCKET_OFFSET <const> = (Config.Interior and Config.Interior.routingBucketOffset) or 1000
-
 local interiorData = Interiors -- defaults + runtime JSON overrides (modules/core/data.lua)
 
 --- source -> bucketId while inside an interior
@@ -42,7 +40,8 @@ lib.callback.register('mri_Qgarage:interior:enter', function(source, garage)
         if not owned then return false end
     end
 
-    local bucketId = ROUTING_BUCKET_OFFSET + source
+    -- the private bucket is the player's own source: unique while connected, nothing to collide with
+    local bucketId = source
     inside[source] = bucketId
 
     SetPlayerRoutingBucket(source, bucketId)
@@ -74,34 +73,34 @@ end)
 local interiorBuyLock = {}
 local function doInteriorBuy(source, garage, interiorKey)
     local citizenid = fw.getIdentifier(source)
-    if not citizenid then return false, 'Jogador inválido.' end
+    if not citizenid then return false, locale('garage.interior_buy_invalid_player') end
 
     local gdata = GarageZone[garage]
-    if not gdata then return false, 'Garagem inválida.' end
+    if not gdata then return false, locale('garage.interior_buy_invalid_garage') end
 
     -- The requested interior must be offered by this garage.
     local offered = false
     for _, k in ipairs(garageInteriorKeys(gdata)) do
         if k == interiorKey then offered = true break end
     end
-    if not offered then return false, 'Interior indisponível nesta garagem.' end
+    if not offered then return false, locale('garage.interior_buy_not_offered') end
 
     local template = interiorData[interiorKey]
-    if not template or not template.buyable then return false, 'Interior não está à venda.' end
+    if not template or not template.buyable then return false, locale('garage.interior_buy_not_for_sale') end
 
     local price = tonumber(template.price) or 0
-    if price <= 0 then return false, 'Preço inválido.' end
+    if price <= 0 then return false, locale('garage.interior_buy_bad_price') end
 
     -- One showroom per garage per player.
     local existing = MySQL.scalar.await(
         'SELECT id FROM mri_garage_interiors WHERE citizenid = ? AND garage_label = ?',
         { citizenid, garage }
     )
-    if existing then return false, 'Você já possui um showroom nesta garagem.' end
+    if existing then return false, locale('garage.interior_buy_owned') end
 
     -- Charge from bank (server-authoritative — never trust a client price).
     if not fw.removeMoney(source, 'bank', price) then
-        return false, 'Saldo insuficiente no banco.'
+        return false, locale('garage.interior_buy_no_bank')
     end
 
     MySQL.insert.await(
@@ -112,13 +111,13 @@ local function doInteriorBuy(source, garage, interiorKey)
 end
 
 lib.callback.register('mri_Qgarage:interior:buy', function(source, garage, interiorKey)
-    if not Config.Interior or not Config.Interior.enable then return false, 'Em breve.' end
+    if not Config.Interior or not Config.Interior.enable then return false, locale('garage.interior_soon') end
     -- Per-player lock: a double-click must not charge twice before the row exists.
-    if interiorBuyLock[source] then return false, 'Compra em andamento, aguarde.' end
+    if interiorBuyLock[source] then return false, locale('garage.interior_buy_busy') end
     interiorBuyLock[source] = true
     local ok, a, b = pcall(doInteriorBuy, source, garage, interiorKey)
     interiorBuyLock[source] = nil
-    if not ok then return false, 'Erro na compra.' end
+    if not ok then return false, locale('garage.interior_buy_error') end
     return a, b
 end)
 
@@ -190,12 +189,11 @@ local function seedInteriorsJson()
 end
 seedInteriorsJson()
 
---- Admin: edit an interior (price/tier/buyable/ipl/insideSpawn). Persists the
---- partial override to data/interiors.json, applies it in memory, and syncs all.
-RegisterNetEvent('mri_Qgarage:server:saveInterior', function(payload)
-    if GetInvokingResource() then return end
-    if not isGarageAdmin(source) then return end
-    if type(payload) ~= 'table' or not payload.key then return end
+--- Admin: edit an interior (price/tier/buyable/ipl/insideSpawn/exitSpawn). Persists it to
+--- data/interiors.json, applies it in memory and syncs everyone.
+lib.callback.register('mri_Qgarage:cb_server:saveInterior', function(source, payload)
+    if not isGarageAdmin(source) then return false, locale('garage.no_admin_permission') end
+    if type(payload) ~= 'table' or type(payload.key) ~= 'string' or not Interiors[payload.key] then return false, locale('garage.interior_not_found') end
 
     local key = payload.key
     local ov = interiorOverrides[key] or {}
@@ -228,20 +226,21 @@ RegisterNetEvent('mri_Qgarage:server:saveInterior', function(payload)
     Interiors[key] = Interiors[key] or {}
     for f, val in pairs(ov) do Interiors[key][f] = val end
     TriggerClientEvent('mri_Qgarage:client:syncInteriors', -1, key, ov)
+    return true
 end)
 
 --- Admin: delete an interior from the catalog. Persists to interiors.json and
 --- removes it everywhere. (Garages still referencing it just skip it; ownership
 --- rows are left as-is.)
-RegisterNetEvent('mri_Qgarage:server:deleteInterior', function(key)
-    if GetInvokingResource() then return end
-    if not isGarageAdmin(source) then return end
-    if type(key) ~= 'string' or not Interiors[key] then return end
+lib.callback.register('mri_Qgarage:cb_server:deleteInterior', function(source, key)
+    if not isGarageAdmin(source) then return false, locale('garage.no_admin_permission') end
+    if type(key) ~= 'string' or not Interiors[key] then return false, locale('garage.interior_not_found') end
 
     Interiors[key] = nil
     interiorOverrides[key] = nil
     SaveResourceFile(GetCurrentResourceName(), 'data/interiors.json', json.encode(interiorOverrides, { indent = true }), -1)
     TriggerClientEvent('mri_Qgarage:client:syncInteriors', -1, key, false)
+    return true
 end)
 
 --- Reset the player back to the default world bucket.

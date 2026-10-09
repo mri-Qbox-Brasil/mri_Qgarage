@@ -1,13 +1,32 @@
 if not lib.checkDependency('ox_lib', '3.23.1') then error('This resource requires ox_lib version 3.23.1') end
 
---- callback
-lib.callback.register('mri_Qgarage:cb_server:removeMoney', function(src, type, amount)
-    -- Never trust the client: only cash/bank, only positive amounts.
-    if type ~= 'cash' and type ~= 'bank' then return false end
-    amount = tonumber(amount)
-    if not amount or amount <= 0 then return false end
-    return fw.removeMoney(src, type, amount)
-end)
+--- Same rule as the client zone authorize: job and gang lists are {name = minGrade} or a single name
+local function canUseGarage(src, gz)
+    if gz.impound then return true end
+    local player = fw.getPlayer(src)
+    if not player then return false end
+
+    local function allowed(rule, group)
+        if not rule then return true end
+        if not group then return false end
+        if type(rule) == 'table' then
+            local minGrade = rule[group.name]
+            local grade = type(group.grade) == 'table' and group.grade.level or group.grade or 0
+            return minGrade ~= nil and grade >= minGrade
+        end
+        return group.name == rule
+    end
+
+    return allowed(gz.job, player.job) and allowed(gz.gang, player.gang)
+end
+
+--- Owner, or a car parked in a shared garage this player can use
+local function canSeeVehicle(src, row)
+    if not row.owner then return false end
+    if row.owner.citizenid == fw.getIdentifier(src) then return true end
+    local gz = GarageZone[row.garage]
+    return gz and gz.shared and row.state == 1 and canUseGarage(src, gz) or false
+end
 
 --- Copy key: the price comes from the config and only the owner can pay for a copy
 lib.callback.register('mri_Qgarage:cb_server:copyKey', function(src, plate)
@@ -27,12 +46,13 @@ end)
 ---@return string? error
 ---@return string? plate
 ---@return boolean? service
-local function getStorableVehicle(src, netId, garage, pleaseUpdate)
+local function getStorableVehicle(src, netId, garage)
     local entity = tonumber(netId) and NetworkGetEntityFromNetworkId(netId)
     if not entity or entity == 0 or not DoesEntityExist(entity) or GetEntityType(entity) ~= 2 then
         return false, locale('notify.error.not_veh_exist')
     end
     local gz = type(garage) == 'string' and GarageZone[garage]
+    if gz and not canUseGarage(src, gz) then return false, locale('notify.error.not_owned') end
     local vehCoords = GetEntityCoords(entity)
 
     -- next to the player, or at the garage itself (the valet drives it to the entrance first)
@@ -54,7 +74,7 @@ local function getStorableVehicle(src, netId, garage, pleaseUpdate)
     end
 
     -- shared garages take anyone's car, the rest only the owner's
-    if not Vehicles.getVehicleOwnerByPlate(src, plate, { onlyOwner = not (gz and gz.shared) }, pleaseUpdate) then
+    if not Vehicles.getVehicleOwnerByPlate(src, plate, { onlyOwner = not (gz and gz.shared) }) then
         return false, locale('notify.error.not_owned')
     end
     return entity, nil, plate, false
@@ -65,9 +85,10 @@ lib.callback.register('mri_Qgarage:cb_server:canStoreVehicle', function (src, ne
     return entity and true or false, err
 end)
 
-lib.callback.register('mri_Qgarage:cb_server:storeVehicle', function (src, netId, garage, pleaseUpdate)
-    local entity, err, plate, service = getStorableVehicle(src, netId, garage, pleaseUpdate)
+lib.callback.register('mri_Qgarage:cb_server:storeVehicle', function (src, netId, garage, condition)
+    local entity, err, plate, service = getStorableVehicle(src, netId, garage)
     if not entity then return false, err end
+    if not service and type(condition) == 'table' then Vehicles.saveCondition(plate, condition) end
 
     -- server side delete works whoever is the network owner; the qbx export also drops persistence
     exports.qbx_core:DeleteVehicle(entity)
@@ -81,7 +102,7 @@ lib.callback.register('mri_Qgarage:cb_server:renameVehicle', function (source, p
     if type(plate) ~= 'string' or type(newName) ~= 'string' then return false end
     plate = plate:gsub('^%s*(.-)%s*$', '%1')
     newName = newName:gsub('^%s*(.-)%s*$', '%1')
-    if #newName < 1 or #newName > 32 then return false, 'Nome inválido (1-32 caracteres).' end
+    if #newName < 1 or #newName > 32 then return false, locale('garage.rename_invalid') end
 
     if not Vehicles.getVehicleOwnerByPlate(source, plate, { onlyOwner = true }) then
         return false, locale('notify.error.not_owned')
@@ -92,19 +113,25 @@ lib.callback.register('mri_Qgarage:cb_server:renameVehicle', function (source, p
         return false, locale('notify.error.need_money', lib.math.groupdigits(price, '.'))
     end
 
-    CNV[plate] = { name = newName }
-    storage.SaveVehicleName(CNV)
-    return true
+    return Vehicles.setName(plate, newName)
 end)
 
-lib.callback.register('mri_Qgarage:cb_server:getvehiclePropByPlate', function (_, plate)
-    return Vehicles.getPlayerVehicleByPlate(plate)
+--- Saved look of a car for the preview: only what the stage needs, only for who may see it
+lib.callback.register('mri_Qgarage:cb_server:getvehiclePropByPlate', function (src, plate)
+    if type(plate) ~= 'string' then return false end
+    local row = Vehicles.getPlayerVehicleByPlate(plate)
+    if not canSeeVehicle(src, row) then return false end
+    return { mods = row.mods, engine = row.engine, body = row.body, fuel = row.fuel, deformation = row.deformation }
 end)
 
-lib.callback.register('mri_Qgarage:cb_server:getVehicleList', function(src, garage, impound, shared)
+--- Impound and shared come from the garage itself, never from the client
+lib.callback.register('mri_Qgarage:cb_server:getVehicleList', function(src, garage)
+    if type(garage) ~= 'string' then return {} end
+    local gz = GarageZone[garage]
+    if gz and not canUseGarage(src, gz) then return {} end
     return Vehicles.getPlayerVehiclesByGarage(src, garage, {
-        impound = impound,
-        shared = shared
+        impound = gz and gz.impound or false,
+        shared = gz and gz.shared or false
     })
 end)
 
@@ -157,10 +184,6 @@ lib.callback.register("mri_Qgarage:cb_server:transferVehicle", function (src, cl
     return success, locale("notify.success.transferveh.source", fw.getName(tid))
 end)
 
-lib.callback.register('mri_Qgarage:cb_server:getVehicleInfoByPlate', function (_, plate)
-    return Vehicles.getPlayerVehicleByPlate(plate)
-end)
-
 --- Event
 
 --- Admin check for garage-config writes. Accepts any of the ways the admin
@@ -180,28 +203,39 @@ function isGarageAdmin(src)
         if ok and res then return true end
     end
 
-    -- a silent refusal looked like "the panel doesn't save"
     lib.print.warn(('garage admin write refused for %s (%s)'):format(src, GetPlayerName(src)))
-    utils.notify(src, locale('garage.no_admin_permission'), 'error')
     return false
 end
 
-RegisterNetEvent("mri_Qgarage:server:saveGarage", function(label, data, oldLabel)
-    if GetInvokingResource() then return end
-    -- Admin-only: this persists data/garages.json for everyone.
-    if not isGarageAdmin(source) then return end
-    if type(label) ~= "string" or (data ~= nil and type(data) ~= "table") then return end
-    if oldLabel ~= nil and type(oldLabel) ~= "string" then return end
-    storage.SaveGarage(label, data, oldLabel)
-end)
+--- Shape a garage must have before it is written for everyone
+local function validGarage(data)
+    local points = type(data) == 'table' and type(data.zones) == 'table' and data.zones.points
+    if type(points) ~= 'table' or #points < 3 then return false end
+    for _, p in ipairs(points) do
+        if type(p) ~= 'table' and type(p) ~= 'vector3' then return false end
+        if not tonumber(p.x) or not tonumber(p.y) or not tonumber(p.z) then return false end
+    end
+    return data.type == nil or type(data.type) == 'table'
+end
 
-RegisterNetEvent("mri_Qgarage:server:saveCustomVehicleName", function (fileData)
-    if GetInvokingResource() then return end
-    -- Admin-only: this REPLACES data/vehiclesname.json for everyone. The player
-    -- rename flow uses cb_server:renameVehicle (per-plate, ownership-checked).
-    if not isGarageAdmin(source) then return end
-    if type(fileData) ~= "table" then return end
-    return storage.SaveVehicleName(fileData)
+--- Admin writes to data/garages.json: answered, so the panel only says "saved" when it was
+---@param opts {create: boolean?, oldLabel: string?}?
+lib.callback.register('mri_Qgarage:cb_server:saveGarage', function(source, label, data, opts)
+    if not isGarageAdmin(source) then return false, locale('garage.no_admin_permission') end
+    opts = type(opts) == 'table' and opts or {}
+    label = type(label) == 'string' and utils.string.trim(label) or ''
+    if label == '' or #label > 64 then return false, locale('garage.garage_name_invalid') end
+
+    local oldLabel = type(opts.oldLabel) == 'string' and opts.oldLabel or nil
+    if oldLabel == label then oldLabel = nil end
+    if oldLabel and not GarageZone[oldLabel] then return false, locale('garage.garage_not_found') end
+    if (opts.create or oldLabel) and GarageZone[label] then return false, locale('garage.garage_exists') end
+    if not opts.create and not oldLabel and not GarageZone[label] then return false, locale('garage.garage_not_found') end
+    if data ~= nil and not validGarage(data) then return false, locale('garage.garage_data_invalid') end
+    if data == nil and opts.create then return false, locale('garage.garage_data_invalid') end
+
+    if not storage.SaveGarage(label, data, oldLabel) then return false, locale('garage.garage_save_failed') end
+    return true
 end)
 
 local SPAWN_DISTANCE <const> = 100.0
@@ -255,26 +289,6 @@ local function spawnFor(src, model, coords, props, warp)
     return netId, veh
 end
 
---- Same rule as the client zone authorize: job and gang lists are {name = minGrade} or a single name
-local function canUseGarage(src, gz)
-    if gz.impound then return true end
-    local player = fw.getPlayer(src)
-    if not player then return false end
-
-    local function allowed(rule, group)
-        if not rule then return true end
-        if not group then return false end
-        if type(rule) == 'table' then
-            local minGrade = rule[group.name]
-            local grade = type(group.grade) == 'table' and group.grade.level or group.grade or 0
-            return minGrade ~= nil and grade >= minGrade
-        end
-        return group.name == rule
-    end
-
-    return allowed(gz.job, player.job) and allowed(gz.gang, player.gang)
-end
-
 --- Impound fee: the stored depotprice, else the configured price for the vehicle class
 local function getImpoundFee(row, vehClass)
     local price = tonumber(row.depotprice) or 0
@@ -284,13 +298,38 @@ local function getImpoundFee(row, vehClass)
     return (class and Config.ImpoundPrice[class]) or Config.ImpoundPrice[0] or 0
 end
 
+--- A take out stays pending until the client confirms it got the car; otherwise it is undone
+local CONFIRM_TIMEOUT <const> = 15000
+local pending = {} ---@type table<number, {plate: string, entity: number, state: number, garage: string?, fee: number, police: boolean?}>
+local platesBusy = {}
+
+--- Put everything back: the car leaves the world and returns to where it was
+local function rollbackTakeOut(src)
+    local p = pending[src]
+    if not p then return end
+    pending[src] = nil
+    if DoesEntityExist(p.entity) then exports.qbx_core:DeleteVehicle(p.entity) end
+    if p.police then
+        Vehicles.updateVehicleStateImpound(p.plate, 2)
+    else
+        Vehicles.updateVehicleState(p.plate, p.state, p.garage)
+    end
+    lib.print.warn(('take out of %s by %s was not confirmed, car put back'):format(p.plate, src))
+end
+
+AddEventHandler('playerDropped', function()
+    rollbackTakeOut(source)
+end)
+
 --- Take a stored vehicle out. Model, props and state come from the database, the client only picks the spot.
 ---@param req {plate: string, garage: string?, coords: vector4, depot: boolean?, vehClass: number?, warp: boolean?, police: boolean?}
 lib.callback.register('mri_Qgarage:cb_server:takeOutVehicle', function(source, req)
     if type(req) ~= 'table' or type(req.plate) ~= 'string' then return false, locale('garage.veh_data_invalid') end
+    if pending[source] then return false, locale('garage.wait_spawning') end
 
     local row = Vehicles.getPlayerVehicleByPlate(req.plate)
     if not row.owner then return false, locale('garage.veh_data_invalid') end
+    if platesBusy[row.plate] then return false, locale('garage.already_out') end
 
     local garage = type(req.garage) == 'string' and req.garage or row.garage
     local gz = GarageZone[garage]
@@ -298,7 +337,8 @@ lib.callback.register('mri_Qgarage:cb_server:takeOutVehicle', function(source, r
     local coords = getSpawnCoords(source, req.coords, gz)
     if not coords then return false, locale('notify.error.no_parking_spot') end
 
-    if vehFuncS.getOutsideVehicleByPlate(row.plate) or (row.fakeplate and vehFuncS.getOutsideVehicleByPlate(row.fakeplate)) then
+    local onStreet = Vehicles.platesOnStreet()
+    if onStreet[row.plate] or (row.fakeplate and onStreet[row.fakeplate]) then
         return false, locale('garage.already_out')
     end
 
@@ -331,19 +371,23 @@ lib.callback.register('mri_Qgarage:cb_server:takeOutVehicle', function(source, r
     props.bodyHealth = (tonumber(row.body) or 1000) + 0.0
     props.fuelLevel = (tonumber(row.fuel) or 100) + 0.0
 
+    platesBusy[row.plate] = true
     local netId, veh = spawnFor(source, row.vehicle, coords, props, req.warp)
+    platesBusy[row.plate] = nil
     if not netId then return false, locale(veh) end
 
-    if fee > 0 and not fw.removeMoney(source, 'cash', fee) then
-        exports.qbx_core:DeleteVehicle(veh)
-        return false, locale('notify.error.need_money', lib.math.groupdigits(fee, '.'))
-    end
-
+    -- marked out at once, so nobody takes the same car twice while this one is confirmed
     if req.police then
         Vehicles.updateVehicleStateImpound(row.plate, 0)
     else
         Vehicles.updateVehicleState(row.plate, 0, garage)
     end
+
+    local entry = { plate = row.plate, entity = veh, state = row.state, garage = row.garage, fee = fee, police = req.police == true }
+    pending[source] = entry
+    SetTimeout(CONFIRM_TIMEOUT, function()
+        if pending[source] == entry then rollbackTakeOut(source) end
+    end)
 
     return netId, {
         plate = props.plate,
@@ -354,14 +398,31 @@ lib.callback.register('mri_Qgarage:cb_server:takeOutVehicle', function(source, r
     }
 end)
 
---- Plateless vehicles: models listed by a service garage the player can use, or the job shop
-lib.callback.register('mri_Qgarage:server:spawnVehicle', function(source, model, coords, garage)
-    if type(model) ~= 'string' then return false end
+--- The client has the car: charge the impound fee and close the take out
+lib.callback.register('mri_Qgarage:cb_server:takeOutConfirm', function(source, netId)
+    local p = pending[source]
+    if not p or NetworkGetEntityFromNetworkId(tonumber(netId) or 0) ~= p.entity then return false end
 
-    local gz = type(garage) == 'string' and GarageZone[garage] or nil
-    local fromGarage = gz and type(gz.vehicles) == 'table' and lib.table.contains(gz.vehicles, model) and canUseGarage(source, gz)
-    local fromShop = not fromGarage and getJobShopEntry and select(2, getJobShopEntry(source, model))
-    if not fromGarage and not fromShop then return false end
+    if p.fee > 0 and not fw.removeMoney(source, 'cash', p.fee) then
+        rollbackTakeOut(source)
+        return false, locale('notify.error.need_money', lib.math.groupdigits(p.fee, '.'))
+    end
+    if p.police then MySQL.query.await('DELETE FROM police_impound WHERE plate = ?', { p.plate }) end
+    pending[source] = nil
+    return true
+end)
+
+--- The car never reached the client: undo now instead of waiting for the timeout
+RegisterNetEvent('mri_Qgarage:server:takeOutCancel', function()
+    rollbackTakeOut(source)
+end)
+
+--- Plateless vehicles: only models listed by a service garage the player can use
+lib.callback.register('mri_Qgarage:server:spawnVehicle', function(source, model, coords, garage)
+    if type(model) ~= 'string' or type(garage) ~= 'string' then return false end
+
+    local gz = GarageZone[garage]
+    if not gz or type(gz.vehicles) ~= 'table' or not lib.table.contains(gz.vehicles, model) or not canUseGarage(source, gz) then return false end
 
     coords = getSpawnCoords(source, coords, gz)
     if not coords then return false, locale('notify.error.no_parking_spot') end

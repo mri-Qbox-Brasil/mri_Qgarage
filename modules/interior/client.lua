@@ -9,7 +9,6 @@
 --- Phase 1 of the interiors system. See docs/INTERIORS_PLAN.md.
 
 local interiorData = Interiors -- defaults + runtime JSON overrides (modules/core/data.lua)
-local Deformation = require 'modules.lib.deformation'
 
 local KEY <const> = (Config.Interior and Config.Interior.key) or 38 -- default: E
 
@@ -153,27 +152,14 @@ local function takeOutVehicle(plate, model)
         local veh, info = utils.takeOutVehicle({ plate = plate, garage = garage, coords = spawnCoords, warp = true })
         if not veh then return end
 
-        utils.setFuel(veh, info.fuel or 100)
-        if info.deformation then Deformation.set(veh, info.deformation) end
-        SetVehicleOnGroundProperly(veh)
+        utils.handVehicle(veh, info)
         TaskWarpPedIntoVehicle(cache.ped, veh, -1)
 
-        -- You're driving out, so hand it over ready to go: key in the ignition (keysIn)
-        -- + engine running, so mri_Qcarkeys doesn't kill it and you don't press Z.
+        -- driving out: key in the ignition and engine running, so mri_Qcarkeys does not kill it
         if GetResourceState('mri_Qcarkeys') == 'started' then
             Entity(veh).state:set('keysIn', true, true)
         end
         SetVehicleEngineOn(veh, true, true, false)
-
-        -- Give keys exactly once: mri_Qcarkeys (GiveKeyItem) OR the legacy event,
-        -- never both — mri_Qcarkeys also hooks vehiclekeys:client:SetOwner.
-        if GetResourceState('mri_Qcarkeys') == 'started' then
-            if Config.GiveKeys and Config.GiveKeys.onspawn and not exports.mri_Qcarkeys:HavePermanentKey(plate) then
-                exports.mri_Qcarkeys:GiveKeyItem(plate)
-            end
-        else
-            TriggerEvent('vehiclekeys:client:SetOwner', plate)
-        end
 
         -- Exit cinematic: set the camera up while still black so exitInterior's fade-in
         -- reveals it (released below once we're back).
@@ -256,7 +242,7 @@ lib.onCache('vehicle', function(veh)
             end
         end)
     else
-        lib.showTextUI(('[%s] Retirar veículo'):format('E'), { position = 'right-center' })
+        lib.showTextUI(locale('garage.interior_take_out', 'E'), { position = 'right-center' })
         CreateThread(function()
             while state.garage and not state.busy and cache.vehicle == veh do
                 if IsControlJustPressed(0, KEY) then
@@ -377,8 +363,7 @@ local function startPreviewNav()
     CreateThread(function()
         while state.testMode and state.garage == '__preview__' do
             local label = (state.previewKey or '?'):gsub('_', ' ')
-            lib.showTextUI(('Testando: %s  (%d/%d)\n[← / →] trocar interior   ·   [G] definir saída aqui   ·   [E] sair'):format(
-                label, state.previewIndex or 1, #(state.previewKeys or {})), { position = 'top-center' })
+            lib.showTextUI(locale('garage.interior_testing', label, state.previewIndex or 1, #(state.previewKeys or {})), { position = 'top-center' })
             if not state.busy then
                 if IsControlJustPressed(0, 174) then         -- arrow left
                     cyclePreview(-1)
@@ -394,10 +379,9 @@ local function startPreviewNav()
                             z = math.floor(c.z * 1000) / 1000,
                             w = math.floor(GetEntityHeading(cache.ped) * 100) / 100,
                         }
-                        Interiors[key] = Interiors[key] or {}
-                        Interiors[key].exitSpawn = exitSpawn
-                        TriggerServerEvent('mri_Qgarage:server:saveInterior', { key = key, exitSpawn = exitSpawn })
-                        utils.notify(locale('garage.interior_exit_set'), 'success')
+                        -- the server syncs the new exit back to every client, this one included
+                        local saved, err = lib.callback.await('mri_Qgarage:cb_server:saveInterior', false, { key = key, exitSpawn = exitSpawn })
+                        utils.notify(saved and locale('garage.interior_exit_set') or err or locale('garage.garage_save_failed'), saved and 'success' or 'error')
                     end
                 elseif IsControlJustPressed(0, KEY) then     -- E: exit test
                     exitInterior()
@@ -626,6 +610,8 @@ local function previewInterior(interiorKey)
     enterInterior('__preview__', interiorKey)
 end
 exports('previewInterior', previewInterior)
+
+QG.interior = { handle = handleGarageInterior, canUseGated = canUseGatedGarage, preview = previewInterior }
 
 --- Live sync when an admin edits an interior: mutate Interiors in place so the
 --- cached `interiorData` reference stays valid.

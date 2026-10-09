@@ -289,7 +289,8 @@ RegisterNUICallback('closeUI', function(data, cb)
     cb({})
     destroyPreview()
     vehCache:clear()
-    LocalPlayer.state:set('garageBusy', false)
+    QG.garageBusy = false
+    if QG.impound then QG.impound.closePreview() end
 end)
 
 RegisterNUICallback('previewVehicle', function(data, cb)

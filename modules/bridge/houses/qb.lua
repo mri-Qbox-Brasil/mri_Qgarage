@@ -38,10 +38,10 @@ if qbHousing or psHousing or qsHousing then
                         }
     
                         if cache.vehicle then
-                            return exports.mri_Qgarage:storeVehicle(args)
+                            return QG.garage.store(args)
                         end
     
-                        exports.mri_Qgarage:openMenu(args)
+                        QG.garage.open(args)
                     end
                 end,
                 onEnter = function ()
@@ -61,12 +61,10 @@ if qbHousing or psHousing or qsHousing then
     
     RegisterNetEvent('qb-garages:client:houseGarageConfig', function(garageConfig)
         Config.HouseGarages = garageConfig
-        TriggerServerEvent('mri_Qgarage:server:houseGarageConfig', Config.HouseGarages)
     end)
     
     RegisterNetEvent('qb-garages:client:addHouseGarage', function(house, garageInfo)
         Config.HouseGarages[house] = garageInfo
-        TriggerServerEvent('mri_Qgarage:server:addHouseGarage', house, garageInfo)
     end)
     
     if psHousing or qsHousing then
@@ -92,18 +90,6 @@ if qbHousing or psHousing or qsHousing then
             end
 
             return houseKey and true or false
-        end)
-
-        --- Call from qb-phone / housing scripts. Minimal validation — these push
-        --- house-garage config server-side; reject anything that isn't the right shape.
-        RegisterNetEvent('mri_Qgarage:server:houseGarageConfig', function(data)
-            if type(data) ~= "table" then return end
-            Config.HouseGarages = data
-        end)
-
-        RegisterNetEvent('mri_Qgarage:server:addHouseGarage', function(house, garageInfo)
-            if type(house) ~= "string" or type(garageInfo) ~= "table" then return end
-            Config.HouseGarages[house] = garageInfo
         end)
     end
 end

@@ -1,6 +1,5 @@
 --- Garage spawn / take-out flow: spawns a stored vehicle into the world and
 --- handles the take-out and pay-impound NUI actions.
-local Deformation = require 'modules.lib.deformation'
 local vehCache = require 'modules.lib.veh_cache'
 local Preview = require 'modules.garage.preview'
 local Ghost = require 'modules.lib.ghost'
@@ -11,7 +10,7 @@ local isSpawning = false
 local TAKEOUT_DISTANCE <const> = 15.0
 
 --- Spawn Vehicle
----@param data GarageVehicleData
+---@param data {model: string, plate: string?, coords: vector4, garage: string?}
 ---@param depot boolean? out of the garage and gone: pays the impound fee (charged only if the spawn works)
 ---@param walkIn boolean? scene take out: the server warps the player in, no parking progress bar
 ---@param onArrive fun(veh: number)? runs the moment the real car reaches this client
@@ -23,7 +22,7 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
     end
 
     isSpawning = true
-    LocalPlayer.state:set('garageBusy', true)
+    QG.garageBusy = true
 
     local spawned
     local success, errorMsg = pcall(function()
@@ -43,37 +42,13 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
         if not vehEntity then return end
         spawned = vehEntity
         if onArrive then onArrive(vehEntity) end
-        info = info or {}
 
-        -- plate, engine and body come in the server props; fuel scripts keep their own state
-        SetVehicleOnGroundProperly(vehEntity)
-        utils.setFuel(vehEntity, info.fuel or data.fuel or 100)
-
-        local deformation = info.deformation or data.deformation
-        if deformation then
-            Deformation.set(vehEntity, deformation)
-        end
-
-        Entity(vehEntity).state:set('vehlabel', info.vehicle_name or data.vehicle_name)
-
-        -- Restore the "key in the ignition" state saved on store (mri_Qcarkeys keysIn).
-        if info.keysIn ~= nil then
-            Entity(vehEntity).state:set('keysIn', info.keysIn == true, true)
-        end
-
-        local plate = info.plate or data.plate or GetVehicleNumberPlateText(vehEntity)
-        plate = utils.string.trim(plate)
-
-        -- give keys once: mri_Qcarkeys also hooks vehiclekeys:client:SetOwner
-        if not data.plate then
-            TriggerEvent("vehiclekeys:client:SetOwner", plate)
-        elseif GetResourceState('mri_Qcarkeys') == 'started' then
-            -- stored with the key in the ignition: the key comes back inside the car, not in the pocket
-            if Config.GiveKeys.onspawn and info.keysIn ~= true and not exports.mri_Qcarkeys:HavePermanentKey(plate) then
-                exports.mri_Qcarkeys:GiveKeyItem(plate)
-            end
-        elseif Config.GiveKeys.tempkeys then
-            TriggerEvent("vehiclekeys:client:SetOwner", plate)
+        if data.plate then
+            utils.handVehicle(vehEntity, info)
+        else
+            SetVehicleOnGroundProperly(vehEntity)
+            utils.setFuel(vehEntity, 100)
+            TriggerEvent("vehiclekeys:client:SetOwner", utils.getPlate(vehEntity))
         end
 
         if walkIn then return end
@@ -90,11 +65,10 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
                 sprint = true,
             }
         })
-
     end)
 
     isSpawning = false
-    LocalPlayer.state:set('garageBusy', false)
+    QG.garageBusy = false
     if not success then
         utils.notify(locale('garage.spawn_error', errorMsg or locale('garage.unknown')), 'error')
     end
@@ -112,6 +86,10 @@ local function pickTakeoutCoords(model, plate)
     return coords
 end
 
+local function currentGarageName(data)
+    return (QG.currentGarage and QG.currentGarage.garage) or data.garage
+end
+
 --- Walk-in take out, all under the showroom camera: the character gets into the preview car (local,
 --- the scene), then the server creates the real car on that spot with the player warped in (the
 --- requester owns it at once, the fast path on a full server) and the preview gives way to it
@@ -121,29 +99,17 @@ local function takeOutWalkIn(data, depot)
     if not spot or not Preview.board() then return false end
 
     local ped = cache.ped
-    local currentGarage = LocalPlayer.state.currentGarage
-    -- mri_Qcarkeys checks the key when the player sits: the key must be there before the swap,
-    -- and the spawn below skips its own GiveKeyItem once the key exists (no duplicate).
+    -- mri_Qcarkeys checks the key when the player sits: the key must be there before the swap.
     -- A car stored with the key in the ignition brings it back inside (keysIn in the saved props)
     local saved = vehCache:get(data.plate)
-    local keyInside = saved and saved.mods and saved.mods.keysIn == true
-    if GetResourceState('mri_Qcarkeys') == 'started' and Config.GiveKeys.onspawn and not keyInside
-        and not exports.mri_Qcarkeys:HavePermanentKey(data.plate) then
-        exports.mri_Qcarkeys:GiveKeyItem(data.plate)
-        local deadline = GetGameTimer() + 1500
-        while not exports.mri_Qcarkeys:HavePermanentKey(data.plate) and GetGameTimer() < deadline do Wait(50) end
-    end
+    utils.giveKeys(data.plate, saved and saved.mods and saved.mods.keysIn == true, 1500)
+
     local stopWatch = Preview.watchSwap(data.plate)
     local veh = spawnvehicle({
         model = data.model,
         plate = data.plate,
-        engine = data.engine,
-        fuel = data.fuel,
-        body = data.body,
         coords = spot,
-        garage = (currentGarage and currentGarage.garage) or data.garage,
-        vehicle_name = data.vehicle_name or data.model,
-        deformation = data.deformation,
+        garage = currentGarageName(data),
     }, depot, true, function(v) Preview.swapTo(v, data.plate) end)
     stopWatch()
 
@@ -160,64 +126,39 @@ local function takeOutWalkIn(data, depot)
     return true
 end
 
-RegisterNUICallback('takeOutVehicle', function(data, cb)
-    SetNuiFocus(false, false)
-    SendNUIMessage({ action = 'closeUI' }) -- tell the web panel to hide (not just drop focus)
-    LocalPlayer.state:set('garageBusy', false)
-    -- answer the NUI now: picking the spot waits on the player
-    cb({})
-
+--- Take out or pay the impound: walk into the preview car, or place a ghost of it
+---@param depot boolean
+local function takeOut(data, depot)
     if not data or not data.plate then
         destroyPreview()
         return utils.notify(locale('garage.veh_data_invalid'), 'error')
     end
 
-    if Config.TakeoutMode == 'walk' and takeOutWalkIn(data, false) then return end
+    if Config.TakeoutMode == 'walk' and takeOutWalkIn(data, depot) then return end
     destroyPreview()
 
     local coords = pickTakeoutCoords(data.model, data.plate)
-    if not coords then return end
-
-    local currentGarage = LocalPlayer.state.currentGarage
-    spawnvehicle({
-        model = data.model,
-        plate = data.plate,
-        engine = data.engine,
-        fuel = data.fuel,
-        body = data.body,
-        coords = coords,
-        garage = currentGarage and currentGarage.garage or data.garage,
-        vehicle_name = data.vehicle_name or data.model,
-        deformation = data.deformation
-    })
+    if coords then
+        spawnvehicle({ model = data.model, plate = data.plate, coords = coords, garage = currentGarageName(data) }, depot)
+    end
     vehCache:clear()
+end
+
+RegisterNUICallback('takeOutVehicle', function(data, cb)
+    SetNuiFocus(false, false)
+    SendNUIMessage({ action = 'closeUI' })
+    QG.garageBusy = false
+    -- answer the NUI now: picking the spot waits on the player
+    cb({})
+    takeOut(data, false)
 end)
 
+--- The garage screen already confirmed the fee with the player
 RegisterNUICallback('vehicleAction_payImpound', function(data, cb)
     SetNuiFocus(false, false)
-    SendNUIMessage({ action = 'closeUI' }) -- tell the web panel to hide (not just drop focus)
+    SendNUIMessage({ action = 'closeUI' })
     cb({})
-
-    -- the garage screen already confirmed the fee with the player
-    if not data or not data.plate then return destroyPreview() end
-    if Config.TakeoutMode == 'walk' and takeOutWalkIn(data, true) then return end
-    destroyPreview()
-
-    local coords = pickTakeoutCoords(data.model, data.plate)
-    if not coords then return end
-
-    local currentGarage = LocalPlayer.state.currentGarage
-    spawnvehicle({
-        model = data.model,
-        plate = data.plate,
-        engine = data.engine,
-        fuel = data.fuel,
-        body = data.body,
-        coords = coords,
-        garage = (currentGarage and currentGarage.garage) or data.garage,
-        vehicle_name = data.vehicle_name or data.model,
-        deformation = data.deformation,
-    }, true)
+    takeOut(data, true)
 end)
 
 return Spawn

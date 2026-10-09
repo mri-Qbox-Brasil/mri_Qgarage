@@ -19,8 +19,6 @@ Config.LocateVehicleOutGarage = true --- Opção ZAP: encontrar veículos fora d
 Config.UseJobVechileShop = false --- Change this to false if you do not want to use the work vehicle shop system
 Config.UsePoliceImpound = true  --- change it to false if you don't want to use the police impound system
 
-Config.InDevelopment = true     --- Turn this off when you have finished setting up this garage
-
 -- Vehicle transfer settings
 Config.TransferVehicle = {
     enable = true,  --- Enable or disable vehicle transfer functionality
@@ -50,7 +48,6 @@ Config.GiveKeys = {
 -- Instanced garage interiors (walk-in). See docs/INTERIORS_PLAN.md.
 Config.Interior = {
     enable = false,             --- master toggle: false = "em breve" (players can't enter or buy; admins can still edit and test)
-    routingBucketOffset = 1000, --- each player's private bucket = offset + serverId
     key = 38,                   --- interaction key inside the interior (38 = E)
     enterTime = 5000            --- ms: how long the valet "drive into the wall" cinematic takes
 }
@@ -95,6 +92,7 @@ Config.ImpoundPrice = {
 
 -- Police impound settings
 Config.PoliceImpound = {
+    maxFine = 1000000, --- highest fine an officer can set when impounding
     Target = {
         groups = {
             police = 0  --- Groups allowed to access police impound

@@ -14,6 +14,8 @@ local Menu = require 'modules.garage.menu'
 local Store = require 'modules.garage.store'
 require 'modules.garage.actions'
 
+QG.garage = { open = Menu.openMenu, store = Store.storeVeh }
+
 --- exports
 exports('openMenu', Menu.openMenu)
 exports('storeVehicle', Store.storeVeh)

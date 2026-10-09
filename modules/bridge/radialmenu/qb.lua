@@ -26,20 +26,21 @@ function radFunc.remove(id)
 end
 
 
+-- qb-radialmenu fires client options with TriggerEvent, so these stay local events
 ---@param self table
-RegisterNetEvent("mri_Qgarage:radial:open", function (self)
+AddEventHandler("mri_Qgarage:radial:open", function (self)
     if not cache.vehicle then
-        exports.mri_Qgarage:openMenu(self.garage)
+        QG.garage.open(self.garage)
     end
 end)
 
 ---@param self table
-RegisterNetEvent("mri_Qgarage:radial:store", function (self)
-    exports.mri_Qgarage:storeVehicle(self.garage)
+AddEventHandler("mri_Qgarage:radial:store", function (self)
+    QG.garage.store(self.garage)
 end)
 
-RegisterNetEvent('mri_Qgarage:radial:open_policeimpound', function(self)
+AddEventHandler('mri_Qgarage:radial:open_policeimpound', function(self)
     if not cache.vehicle then
-        exports.mri_Qgarage:openpoliceImpound( self.garage )
+        QG.impound.open(self.garage)
     end
 end)

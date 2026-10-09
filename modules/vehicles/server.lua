@@ -4,14 +4,6 @@
 
 Vehicles = {}
 
---- Get a vehicle's mods + deformation by plate.
----@param plate any
-function Vehicles.getModsDeformationByPlate(plate)
-    local results = MySQL.single.await("SELECT mods, deformation FROM player_vehicles WHERE plate = ? OR fakeplate = ?", {plate, plate})
-    if not results then return {prop = {}, deformation = {},} end
-    return {prop = json.decode(results.mods), deformation = json.decode(results.deformation)}
-end
-
 --- Update a vehicle's stored state + garage.
 ---@param plate string
 ---@param state number
@@ -64,13 +56,12 @@ function Vehicles.updateVehicleOwner(oldOwnerId, newOwnerId, plate)
 end
 
 --- Get a vehicle's owner by plate. With filter.onlyOwner the query is scoped to
---- the caller's citizenid (ownership check). pleaseUpdate persists current props.
+--- the caller's citizenid (ownership check).
 ---@param src number
 ---@param plate string
----@param filter {onlyOwner: boolean}
----@param pleaseUpdate {vehicle_name:string, mods: table, deformation: table, fuel: number, engine: number, body: number}
+---@param filter {onlyOwner: boolean}?
 ---@return table | boolean
-function Vehicles.getVehicleOwnerByPlate(src, plate, filter, pleaseUpdate)
+function Vehicles.getVehicleOwnerByPlate(src, plate, filter)
     local identifier = fw.getIdentifier(src)
     if not identifier then return false end
 
@@ -102,24 +93,6 @@ function Vehicles.getVehicleOwnerByPlate(src, plate, filter, pleaseUpdate)
     local charinfo = results.charinfo and json.decode(results.charinfo) or {}
     local ownername = ("%s %s"):format(charinfo.firstname or "?", charinfo.lastname or "")
 
-    if pleaseUpdate then
-        MySQL.update([[
-            UPDATE
-                player_vehicles
-                    SET
-                vehicle_name = ?, mods = ?, fuel = ?, engine = ?, body = ?, deformation = ? WHERE plate = ? OR fakeplate = ?
-        ]], {
-            pleaseUpdate.vehicle_name,
-            json.encode(pleaseUpdate.mods),
-            math.floor(tonumber(pleaseUpdate.fuel) or 100),
-            math.floor(tonumber(pleaseUpdate.engine) or 1000),
-            math.floor(tonumber(pleaseUpdate.body) or 1000),
-            json.encode(pleaseUpdate.deformation),
-            plate,
-            plate
-        })
-    end
-
     return {
         vehmodel = results.vehicle,
         ownername = ownername
@@ -144,7 +117,6 @@ function Vehicles.getPlayerVehicleByPlate(plate)
             pv.body,
             pv.state,
             pv.depotprice,
-            pv.balance,
             pv.deformation,
             p.charinfo
         FROM player_vehicles pv LEFT JOIN players p ON pv.citizenid = p.citizenid WHERE pv.plate = ? OR pv.fakeplate = ?
@@ -172,12 +144,52 @@ function Vehicles.getPlayerVehicleByPlate(plate)
             body = v.body,
             state = v.state,
             depotprice = v.depotprice,
-            balance = v.balance,
             deformation = v.deformation and json.decode(v.deformation) or nil
         }
     end
 
     return vehicles
+end
+
+--- Condition saved when a car is stored (the props are read on the client that drives it)
+---@param plate string
+---@param c {mods: table, deformation: table?, fuel: number?, engine: number?, body: number?}
+function Vehicles.saveCondition(plate, c)
+    MySQL.update.await('UPDATE player_vehicles SET mods = ?, fuel = ?, engine = ?, body = ?, deformation = ? WHERE plate = ? OR fakeplate = ?', {
+        json.encode(type(c.mods) == 'table' and c.mods or {}),
+        math.floor(tonumber(c.fuel) or 100),
+        math.floor(tonumber(c.engine) or 1000),
+        math.floor(tonumber(c.body) or 1000),
+        json.encode(type(c.deformation) == 'table' and c.deformation or {}),
+        plate, plate
+    })
+end
+
+--- Custom name, kept in player_vehicles.vehicle_name
+---@return boolean
+function Vehicles.setName(plate, name)
+    return MySQL.update.await('UPDATE player_vehicles SET vehicle_name = ? WHERE plate = ? OR fakeplate = ?', { name, plate, plate }) > 0
+end
+
+--- Plates of every vehicle in the world, one scan for a whole list
+---@return table<string, true>
+function Vehicles.platesOnStreet()
+    local plates = {}
+    for _, entity in ipairs(GetAllVehicles()) do
+        local plate = utils.getPlate(entity)
+        if plate then plates[plate] = true end
+    end
+    return plates
+end
+
+--- Name shown for a vehicle record: the custom name, else brand and model
+---@param row table from getPlayerVehicleByPlate
+---@return string
+function Vehicles.getLabel(row)
+    if row.vehicle_name and row.vehicle_name ~= '' then return row.vehicle_name end
+    local shared = fw.getSharedVehicle(row.vehicle)
+    if shared.brand and shared.name then return ('%s %s'):format(shared.brand, shared.name) end
+    return shared.name or row.vehicle
 end
 
 --- List a player's vehicles for a garage. Honors Config.VehiclesInAllGarages and
@@ -268,6 +280,7 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
 
     local vehicles = {}
     local results = MySQL.query.await(format, value)
+    local onStreet = Vehicles.platesOnStreet()
 
     if results and #results > 0 then
         for i=1, #results do
@@ -291,7 +304,8 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                 plate = plate,
                 fakeplate = fakeplate,
                 depotprice = depotprice,
-                deformation = deformation
+                deformation = deformation,
+                onStreet = onStreet[utils.string.trim(plate)] or (fakeplate and onStreet[utils.string.trim(fakeplate)]) or false
             }
 
             if filter.shared then
@@ -314,17 +328,18 @@ function Vehicles.getVehiclesForPhone(src)
     local results = MySQL.query.await([[
             SELECT
                 vehicle,
+                vehicle_name,
                 plate,
                 garage,
                 fuel,
                 engine,
                 body,
-                state,
-                paymentsleft
+                state
             FROM player_vehicles WHERE citizenid = ?
     ]], {citizenid})
 
     local vehicles = {}
+    local onStreet = Vehicles.platesOnStreet()
     if results and results[1] then
         for i=1, #results do
             local v = results[i]
@@ -333,13 +348,12 @@ function Vehicles.getVehiclesForPhone(src)
             local brand = vd?.brand
             local name = vd?.name
             local defaultname = brand and ("%s %s"):format(brand, name)
-            local customName = CNV[plate] and CNV[plate].name
-            local vehname = customName or defaultname
+            local vehname = v.vehicle_name or defaultname
 
             local stateText = locale('status.in')
 
             if v.state == 0 then
-                stateText = vehFuncS.getOutsideVehicleByPlate(plate) and locale('status.out') or locale('status.insurance')
+                stateText = onStreet[plate] and locale('status.out') or locale('status.insurance')
             elseif v.state == 2 then
                 stateText = locale('status.confiscated')
             end
@@ -360,7 +374,7 @@ function Vehicles.getVehiclesForPhone(src)
                 fuel = v.fuel,
                 engine = engine,
                 body = body,
-                paymentsleft = v.paymentsleft,
+                paymentsleft = 0, -- finance lives in qbx_vehicleshop (vehicle_financing)
                 disableTracking = inInsurance or inPoliceImpound,
             }
         end
@@ -432,25 +446,15 @@ lib.callback.register('mri_Qgarage:cb_server:getVehicleStorage', function(source
     return { trunk = decodeStorage(row.trunk), glovebox = decodeStorage(row.glovebox) }
 end)
 
-lib.callback.register('mri_Qgarage:cb_server:getoutsideVehicleCoords', function(_, plate, garage)
+--- Where the player's own car is: on the street, else the garage it belongs to
+lib.callback.register('mri_Qgarage:cb_server:getoutsideVehicleCoords', function(source, plate, garage)
+    if type(plate) ~= 'string' or not Vehicles.getVehicleOwnerByPlate(source, plate, { onlyOwner = true }) then return end
     local vehicle = vehFuncS.getOutsideVehicleByPlate(plate)
-    local coords = vehicle and vehicle.exist and vehicle.coords or nil
-    if not coords and garage then
-        local gz = GarageZone[garage]
-        if gz and GarageZone[garage].impound then return end
-        local gp = gz and #gz.zones.points
-        local gc = gp and gz.zones.points[gp]
-        coords = gc and vec(gc.x, gc.y, gc.z) or nil
+    if vehicle and vehicle.exist then return vehicle.coords end
 
-        if not coords then
-            local hg = Config.HouseGarages
-            for _, v in pairs(hg) do
-                if v.label == garage then
-                    local tl = v.takeVehicle
-                    coords = vec(tl.x, tl.y, tl.z)
-                end
-            end
-        end
-    end
-    return coords
+    local gz = type(garage) == 'string' and GarageZone[garage]
+    if not gz or gz.impound then return end
+    local points = gz.zones and gz.zones.points
+    local gc = type(points) == 'table' and points[#points]
+    return gc and vec3(gc.x, gc.y, gc.z) or nil
 end)

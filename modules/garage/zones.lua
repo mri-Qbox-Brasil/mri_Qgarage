@@ -1,8 +1,8 @@
 QG.zones = {}
 
 local CreatedZone = {}
-local ped = nil
-local stui = false
+local zonePeds = {} ---@type table<string, number> garage NPC per zone
+local textShown = {} ---@type table<string, boolean> interaction text per zone
 
 --- Job & Gang Checking
 ---@param key string
@@ -22,11 +22,12 @@ function QG.zones.refresh ()
 
     QG.blips.refresh(GarageZone)
     QG.markers.refresh(GarageZone)
-    if next(CreatedZone) then
-        for k, v in pairs(CreatedZone) do
-            v:remove()
-        end
-    end
+    for _, zone in pairs(CreatedZone) do zone:remove() end
+    -- removing a zone skips its onExit, so the NPCs go here
+    local id = Config.Target == "ox" and "open_garage" or "Open Garage"
+    for _, ped in pairs(zonePeds) do utils.removeTargetPed(ped, id) end
+    CreatedZone, zonePeds, textShown = {}, {}, {}
+    QG.zones.currentNpc = nil
 
     for k, v in pairs(GarageZone) do
         local zoneOptions = {
@@ -47,14 +48,14 @@ function QG.zones.refresh ()
         if type(v.interaction) == "table" then
             
             function zoneOptions:inside()
-                if not stui then
+                if not textShown[k] then
                     local dl = cache.vehicle and ('[E] - %s'):format(k) or k
                     utils.drawtext('show', dl, 'warehouse')
-                    stui = true
+                    textShown[k] = true
                 end
                 if IsControlJustPressed(0, 38) and cache.vehicle then
                     if not QG.zones.authorize(k, v) then return end
-                    exports.mri_Qgarage:storeVehicle(args)
+                    QG.garage.store(args)
                 end
             end
 
@@ -62,28 +63,30 @@ function QG.zones.refresh ()
                 if not QG.zones.authorize(k, v) then return end
                 local model = v.interaction.model
                 local pc = v.interaction.coords
-                if ped then DeleteEntity(ped) ped = nil end
-                ped = utils.createTargetPed(model, pc, {
+                if zonePeds[k] then DeleteEntity(zonePeds[k]) end
+                local ped = utils.createTargetPed(model, pc, {
                     {
                         name = "open_garage",
                         label = locale('garage.open_garage'),
                         icon = "fas fa-warehouse",
                         action = function ()
                             args.ignoreDist = true
-                            exports.mri_Qgarage:openMenu(args)
+                            QG.garage.open(args)
                         end,
                         distance = 1.5
                     }
                 })
-                QG.zones.currentNpc = ped -- expose the (local) garage NPC for the valet
+                zonePeds[k] = ped
+                QG.zones.currentNpc = ped -- the (local) garage NPC the valet walks from
             end
 
             function zoneOptions:onExit()
-                stui = false
+                textShown[k] = nil
                 utils.drawtext('hide')
                 local id = Config.Target == "ox" and "open_garage" or "Open Garage"
-                utils.removeTargetPed(ped, id)
-                QG.zones.currentNpc = nil
+                if zonePeds[k] then utils.removeTargetPed(zonePeds[k], id) end
+                if QG.zones.currentNpc == zonePeds[k] then QG.zones.currentNpc = nil end
+                zonePeds[k] = nil
             end
         elseif v.interaction == "keypressed" then
             function zoneOptions:inside()
@@ -94,10 +97,10 @@ function QG.zones.refresh ()
                     end
 
                     if cache.vehicle then
-                        return exports.mri_Qgarage:storeVehicle(args)
+                        return QG.garage.store(args)
                     end
 
-                    exports.mri_Qgarage:openMenu(args)
+                    QG.garage.open(args)
                 end
             end
 
@@ -145,13 +148,36 @@ function QG.zones.refresh ()
     end
 end
 
-lib.onCache('vehicle', function(value)
-    stui = false
+-- getting in or out changes the text ([E] only in a vehicle)
+lib.onCache('vehicle', function()
+    textShown = {}
 end)
 
---- Send one garage to the server (the whole table is 60+ KB), nil data deletes it
+--- Save one garage through the server (admin only), nil data deletes it. The local copy and
+--- the zones change only after the server accepted it, so the panel never shows an unsaved edit
 ---@param label string
----@param oldLabel string? previous label when renaming
-function QG.zones.save ( label, oldLabel )
-    TriggerServerEvent("mri_Qgarage:server:saveGarage", label, GarageZone[label], oldLabel)
+---@param data GarageData?
+---@param opts {create: boolean?, oldLabel: string?}?
+---@return boolean ok
+---@return string? err
+function QG.zones.save(label, data, opts)
+    local ok, err = lib.callback.await('mri_Qgarage:cb_server:saveGarage', false, label, data, opts)
+    if not ok then return false, err end
+    if opts and opts.oldLabel then GarageZone[opts.oldLabel] = nil end
+    GarageZone[label] = data
+    QG.zones.refresh()
+    return true
 end
+
+--- Another admin saved a garage
+RegisterNetEvent('mri_Qgarage:client:syncGarage', function(label, data, oldLabel)
+    if oldLabel then GarageZone[oldLabel] = nil end
+    GarageZone[label] = data
+    QG.zones.refresh()
+end)
+
+CreateThread(function()
+    -- set by the player-loaded event, or by the bridge when the resource restarts mid-session
+    while not fw.playerLoaded do Wait(500) end
+    QG.zones.refresh()
+end)

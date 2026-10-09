@@ -31,7 +31,6 @@ local function previwVehicle(veh, coords, label)
     local model = veh.model
     local price = veh.price
     local vehLabel = veh.label
-    local prefixPlate = veh.prefixPlate
     
     lib.requestModel(model, 150000)
     vehPreview = utils.createPreviewVeh(model, coords, nil, false)
@@ -47,25 +46,15 @@ local function previwVehicle(veh, coords, label)
             {
                 title = vehLabel,
                 description = locale('context.vehicleshop.menu_description_buy'),
-                onSelect = function(args)
+                onSelect = function()
                     destroyPreviewVehicle()
-                    Wait(100)
-                    local newVeh = utils.createPlyVeh(model, coords)
-                    TaskWarpPedIntoVehicle(cache.ped, newVeh, -1)
-                    SetVehicleFixed(newVeh)
-                    SetVehicleNumberPlateText(newVeh, prefixPlate .. ' ' .. lib.string.random('1111'))
+                    -- the server charges, registers and spawns it with the player inside
+                    local netId, plate = lib.callback.await('mri_Qgarage:cb_server:buyJobVehicle', false, model)
+                    if not netId then return utils.notify(plate or locale('garage.spawn_failed'), 'error', 8000) end
+                    local newVeh = utils.awaitNetVehicle(netId)
+                    if not newVeh then return end
                     utils.setFuel(newVeh, 100)
-
-                    local data = {
-                        label = vehLabel,
-                        price = price,
-                        model = model,
-                        job = fw.player.job.name,
-                        plate = utils.getPlate(newVeh),
-                        props = vehFunc.getVehicleProperties(newVeh),
-                    }
-
-                    TriggerServerEvent('mri_Qgarage:server:buyVehicle', data)
+                    TriggerEvent('vehiclekeys:client:SetOwner', plate)
                 end,
                 metadata = {
                     Price = '$' .. lib.math.groupdigits(price, '.')

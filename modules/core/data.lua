@@ -12,8 +12,6 @@ for _, g in pairs(GarageZone) do
     end
 end
 
-CNV = lib.loadJson('data.vehiclesname') ---@type table<string, CustomName>
-
 -- Interiors: data/interiors.json is the single source of truth for the interior
 -- catalog (admin edits it in-game via /admingarage; the server normalizes and
 -- rewrites it on boot). Kept as ONE table mutated in place so cached references

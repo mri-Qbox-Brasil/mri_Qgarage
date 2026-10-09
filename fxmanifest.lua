@@ -1,6 +1,6 @@
 fx_version 'cerulean'
 game 'gta5'
-version '2.1.0'
+version '2.2.0'
 author 'MRI Qbox Brasil'
 description 'Garage system with purchasable instanced interiors for Qbox (QBCore-compatible via qbx_core)'
 
@@ -15,8 +15,7 @@ shared_scripts {
     'modules/core/data.lua',
     'modules/core/utils.lua',
     'modules/bridge/houses/*.lua',
-    'modules/bridge/framework/*.lua',
-    'modules/**/shared.lua'
+    'modules/bridge/framework/*.lua'
 }
 
 client_scripts {
@@ -38,7 +37,6 @@ files {
     'locales/*.json',
     'data/peds.json',
     'data/garages.json',
-    'data/vehiclesname.json',
     'data/interiors.json',
     'data/scene.json',
     'data/sounds.json',

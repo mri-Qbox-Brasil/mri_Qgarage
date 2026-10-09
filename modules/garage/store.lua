@@ -122,7 +122,7 @@ local function storeVeh(data)
         utils.notify(locale('garage.cant_store_impound'), 'error')
     end
 
-    if not exports.mri_Qgarage:canUseGatedGarage(data.garage) then return
+    if not QG.interior.canUseGated(data.garage) then return
         utils.notify(locale('garage.need_interior'), 'error')
     end
 
@@ -130,7 +130,7 @@ local function storeVeh(data)
         utils.notify(locale('notify.error.not_owned'), 'error')
     end
 
-    local prop = vehFunc.getVehicleProperties(vehicle)
+    local prop = lib.getVehicleProperties(vehicle)
     -- Persist whether the key was left in the ignition (mri_Qcarkeys `keysIn` statebag)
     -- inside the saved props, so the car comes back the same way (spawn/interior restore).
     if prop then prop.keysIn = Entity(vehicle).state.keysIn == true end
@@ -149,7 +149,6 @@ local function storeVeh(data)
         fuel = utils.getFuel(vehicle),
         engine = GetVehicleEngineHealth(vehicle),
         body = GetVehicleBodyHealth(vehicle),
-        vehicle_name = Entity(vehicle).state.vehlabel
     }
 
     -- The actual store: the server deletes the vehicle (works whoever owns it on the

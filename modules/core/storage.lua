@@ -17,11 +17,3 @@ function storage.SaveGarage(label, data, oldLabel)
     TriggerClientEvent('mri_Qgarage:client:syncGarage', -1, label, data, oldLabel)
     return saved
 end
-
---- Save custom vehicle name data
----@param dataName table<string, CustomName>
-function storage.SaveVehicleName(dataName)
-    CNV = dataName
-    TriggerClientEvent('mri_Qgarage:client:syncVehicleNames', -1, CNV)
-    SaveResourceFile(GetCurrentResourceName(), 'data/vehiclesname.json', json.encode(CNV, { indent = true }), -1)
-end

@@ -7,7 +7,7 @@ local Preview = require 'modules.garage.preview'
 --- Open Garage
 ---@param data GarageVehicleData
 local function openMenu(data)
-    if LocalPlayer.state.garageBusy or QG.placingVehicle then return end
+    if QG.garageBusy or QG.placingVehicle then return end
     if not data then return end
 
     -- Walk-in interior: if this garage has an interior assigned, enter the
@@ -18,7 +18,7 @@ local function openMenu(data)
         local gdata = GarageZone[data.garage]
         if gdata and type(gdata.interiors) == 'table' and #gdata.interiors > 0 then
             -- owns interior -> walk in; not owned/declined -> fall through to NUI
-            if exports.mri_Qgarage:handleGarageInterior(data.garage) then
+            if QG.interior.handle(data.garage) then
                 return
             end
             -- Gated garage (requireInterior): with no interior owned/bought, don't
@@ -65,9 +65,7 @@ local function openMenu(data)
                 local gState = vd.state
                 local dp = vd.depotprice
 
-                local vehName = vd.vehicle_name or fw.getVehicleName(vehModel)
-                local customvehName = CNV[plate] and CNV[plate].name
-                local vehlabel = customvehName or vehName
+                local vehlabel = (vd.vehicle_name ~= '' and vd.vehicle_name) or fw.getVehicleName(vehModel)
 
                 local vehicleClass = GetVehicleClassFromName(vehModel)
                 local vehicleType = utils.getCategoryByClass(vehicleClass)
@@ -76,19 +74,8 @@ local function openMenu(data)
 
                 if lib.table.contains(data.type, vehicleType) then
                     local ImpoundPrice = dp > 0 and dp or Config.ImpoundPrice[vehicleClass]
-                    local impound = false
-
-                    if gState == 0 then
-                        if Config.VehiclesInAllGarages then
-                            if not vehFunc.getOutsideVehicleByPlate(plate) and not vehFunc.trackVehicleByPlate(plate, nil) then
-                                impound = true
-                            end
-                        else
-                            if not vehFunc.trackVehicleByPlate(plate, data.garage) then
-                                impound = true
-                            end
-                        end
-                    end
+                    -- out of the garage and nowhere in the world: back only through the impound fee
+                    local impound = gState == 0 and not vd.onStreet
 
                     -- Inject specific fields needed by the UI
                     vd.vehicle_name = vehlabel
@@ -126,16 +113,9 @@ local function openMenu(data)
         isAdmin = false
     })
 
-    -- Cache current garage data for NUI callbacks
-    LocalPlayer.state:set('currentGarage', data)
+    QG.currentGarage = data
 end
 Menu.openMenu = openMenu
-
---- Live-sync custom vehicle names after an admin bulk save or a player rename,
---- so the new name shows without a resource restart.
-RegisterNetEvent('mri_Qgarage:client:syncVehicleNames', function(names)
-    if type(names) == 'table' then CNV = names end
-end)
 
 --- NUI: native frontend sound for a UI moment (kinds in data/sounds.json)
 RegisterNUICallback('uiSound', function(data, cb)

@@ -115,18 +115,8 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
     local points = tovec3(zone.points)
     local polygon = glm.polygon.new(points)
 
-    local text = [[
-    [X]: Fechar
-    [Enter]: Confirmar
-    [Spacebar]: Adicionar Pontos
-    [Arrow Up/Down]: Altura
-    [Arrow Right/Left]: Girar Veículo
-    [Backspace]: Excluir Ponto
-    [Mouse Scroll Up/Down]: Alterar Tipo (Atual: %s)
-    [LShift + Mouse Scroll Up/Down]: Alterar Modelo (Atual: %s)
-    ]]
-
-    utils.drawtext('show', text:format(vehType, vehicle))
+    local function showHelp() utils.drawtext('show', locale('garage.spawnpoint_help', vehType, vehicle)) end
+    showHelp()
     lib.requestModel(vehicle, 150000)
     curVehicle = createPV(vehicle, vec(1.0, 1.0, 1.0, 0))
 
@@ -154,7 +144,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
         while busy do
             local hit, coords, inwater, wcoords = utils.raycastCam(20.0)
 
-            CurrentCoords = GetEntityCoords(curVehicle)
+            local CurrentCoords = GetEntityCoords(curVehicle)
             
             local inZone = glm_polygon_contains(polygon, CurrentCoords, zone.thickness / 4)
             local debugColor = inZone and {r = 10, g = 244, b = 115, a = 50} or {r = 240, g = 5, b = 5, a = 50}
@@ -221,7 +211,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                         vehicle = newModel
                     end
                 end
-                utils.drawtext('show', text:format(vehType, vehicle))
+                showHelp()
             end
 
             if IsDisabledControlJustPressed(0, 14) then
@@ -249,7 +239,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                         vehicle = newModel
                     end
                 end
-                utils.drawtext('show', text:format(vehType, vehicle))
+                showHelp()
             end
             
             if IsDisabledControlJustPressed(0, 194) then
@@ -258,23 +248,23 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                     deletePV(lastPos)
                     table.remove(svp, lastPos)
                     table.remove(vc, lastPos)
-                    utils.notify('Spawn point ' .. lastPos .. ' has been removed.')
+                    utils.notify(locale('garage.spawnpoint_removed', lastPos))
                 else
-                    utils.notify('No spawn point has been created yet!', 'error', 8000)
+                    utils.notify(locale('garage.spawnpoint_none'), 'error', 8000)
                 end
             end
 
             if IsDisabledControlJustPressed(0, 73) then
                 CancelPlacement()
                 results:resolve(false)
-                utils.notify('Spawn point creation cancelled!', 'error', 8000)
+                utils.notify(locale('garage.spawnpoint_cancelled'), 'error', 8000)
             end
 
             SetEntityHeading(curVehicle, heading)
 
             if IsDisabledControlJustPressed(0, 176) then
                 if required and #vc < 1 then
-                    utils.notify("You must create at least x1 spawn points", "error", 8000)
+                    utils.notify(locale('garage.spawnpoint_required'), "error", 8000)
                 else
                     if #vc > 0 then
                         sp.c = vc
@@ -292,7 +282,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                     local closestVeh = closestPV(CurrentCoords.xyz)
 
                     if closestVeh then
-                        utils.notify("Look for another place", "error", 8000)
+                        utils.notify(locale('garage.spawnpoint_taken'), "error", 8000)
                         goto next
                     end
 
@@ -305,9 +295,9 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                         svp[#vc] = vm
                         
                         vehCreated[#vehCreated+1] = pv
-                        utils.notify("location successfully created " .. #vc, "success", 8000)
+                        utils.notify(locale('garage.spawnpoint_added', #vc), "success", 8000)
                     else
-                        utils.notify("Não pode adicionar pontos de desova fora da zona", "error", 8000)
+                        utils.notify(locale('garage.spawnpoint_outside'), "error", 8000)
                     end
 
                     ::next::

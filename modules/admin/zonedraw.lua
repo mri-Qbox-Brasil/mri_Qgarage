@@ -19,8 +19,9 @@ end
 
 --- Close Zone Creator
 ---@param cancel? boolean
----@param data? {onCreated:function}
+---@param data? {onCreated: fun(zone: OxZone), onCancel: fun()?}
 local function closeCreator(cancel, data)
+    if cancel and data and data.onCancel then data.onCancel() end
     if not cancel and data and data.onCreated then
         ---@class OxZone
         local zoneData = { points = {}, thickness = height }
@@ -84,8 +85,8 @@ local function drawLines()
 end
 
 --- Raycast-driven zone creator: aim at the ground with the crosshair and left
---- click to drop a point. No freecam / WASD — you just look and click.
----@param data? {onCreated:function}
+--- click to drop a point. Blocks the calling thread until finished or cancelled.
+---@param data? {onCreated: fun(zone: OxZone), onCancel: fun()?}
 function Zones.startCreator(data)
     if creatorActive then return end
     creatorActive = true
@@ -143,7 +144,7 @@ function Zones.startCreator(data)
             end
         elseif IsControlJustPressed(0, 200) then              -- esc: cancel
             SetPauseMenuActive(false)
-            closeCreator(true)
+            closeCreator(true, data)
         end
     end
 end

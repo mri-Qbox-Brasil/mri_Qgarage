@@ -5,7 +5,7 @@ local Preview = require 'modules.garage.preview'
 local destroyPreview = Preview.destroy
 
 local function currentGarageName(data)
-    local currentGarage = LocalPlayer.state.currentGarage
+    local currentGarage = QG.currentGarage
     return (currentGarage and currentGarage.garage) or (data and data.garage)
 end
 

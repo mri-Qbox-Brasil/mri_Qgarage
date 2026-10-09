@@ -33,14 +33,7 @@ function pedcreator.start(zone)
     local points = tovec3(zone.points)
     local polygon = glm.polygon.new(points)
 
-    local text = [[
-    [X]: Cancelar
-    [Enter]: Confirmar
-    [Setas Direita/Esquerda]: Rotacionar Ped
-    [Mouse Scroll Cima/Baixo]: Mudar Ped
-    ]]
-
-    utils.drawtext('show', text)
+    utils.drawtext('show', locale('garage.pedcreator_help'))
     lib.requestModel(pedmodels, 150000)
     curPed = CreatePed(0, pedmodels, 1.0, 1.0, 1.0, 0.0, false, false)
     SetEntityAlpha(curPed, 150, false)
@@ -57,7 +50,7 @@ function pedcreator.start(zone)
 
         while busycreate do
             local hit, coords = utils.raycastCam(20.0)
-            CurrentCoords = GetEntityCoords(curPed)
+            local CurrentCoords = GetEntityCoords(curPed)
             
             local inZone = glm.polygon.contains(polygon, CurrentCoords, zone.thickness / 4)
             local debugColor = inZone and {r = 10, g = 244, b = 115, a = 50} or {r = 240, g = 5, b = 5, a = 50}
@@ -121,20 +114,23 @@ function pedcreator.start(zone)
             
             SetEntityHeading(curPed, heading)
 
-            if IsDisabledControlJustPressed(0, 176) then
+            if IsDisabledControlJustPressed(0, 73) then -- X: cancel, the garage is not created
+                CancelPlacement()
+                results:resolve(nil)
+            elseif IsDisabledControlJustPressed(0, 176) then
                 if hit == 1 then
                     if inZone then
                         pc = {
                             model = pedlist[pedIndex],
                             coords = vec(CurrentCoords.x, CurrentCoords.y, CurrentCoords.z, heading)
                         }
-                        utils.notify("Localização do PED definida com sucesso!", "success", 8000)
+                        utils.notify(locale('garage.pedcreator_set'), "success", 8000)
                         CancelPlacement()
                         results:resolve(pc)
                         if notif then notif = false end
                     else
                         if not notif then
-                            utils.notify("Só pode estar na zona!", "error", 8000)
+                            utils.notify(locale('garage.pedcreator_outside'), "error", 8000)
                             notif = true
                         end
                     end
