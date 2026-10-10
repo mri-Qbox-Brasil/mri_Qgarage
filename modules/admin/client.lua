@@ -1,7 +1,6 @@
 --- Garage admin panel (standalone via /admingarage, or the mri_Qadmin plugin tab).
 --- Every edit runs on a copy of the garage and is saved through the server; the local
 --- data and the toast follow the server's answer, so the panel never shows an unsaved edit.
-local zones = require 'modules.admin.zonedraw'
 local spawnPoint = require 'modules.admin.spawnpoint'
 local pedcreator = require 'modules.admin.pedcreator'
 local Ghost = require 'modules.lib.ghost'
@@ -175,11 +174,19 @@ end
 ---@return OxZone?
 local function drawZone()
     local p = promise.new()
-    zones.startCreator({
-        onCreated = function(z) p:resolve(z) end,
-        onCancel = function() p:resolve(false) end,
-    })
-    return Citizen.Await(p) or nil
+    -- The drawer lives in mri_Qbox so every MRI resource draws zones the same way; 4 m tall from 1 m under the floor keeps the old feet-height centre.
+    local ok, started = pcall(function()
+        return exports.mri_Qbox:DrawZone({ thickness = 4.0, below = 1.0, title = locale('createzone.title') }, function(z) p:resolve(z or false) end)
+    end)
+    if not ok or not started then
+        utils.notify(locale('createzone.unavailable'), 'error')
+        return nil
+    end
+    local z = Citizen.Await(p)
+    if not z then return nil end
+    local points = {}
+    for i, pt in ipairs(z.points) do points[i] = vec3(pt.x, pt.y, pt.z) end
+    return { points = points, thickness = z.thickness }
 end
 
 --- Job / gang access: {name = minGrade}; an old single-name rule becomes {name = 0}

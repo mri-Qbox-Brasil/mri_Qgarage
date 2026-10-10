@@ -25,7 +25,8 @@ in-game admin panel.
 - [qbx_core](https://github.com/Qbox-project/qbx_core) and `qbx_vehicles` (the `player_vehicles` table)
 - [ox_lib](https://github.com/overextended/ox_lib/releases) and [oxmysql](https://github.com/overextended/oxmysql/releases)
 - Optional: `mri_Qadmin` (panel tab), `mri_Qcarkeys` (keys and the key fob), `mri_Qbox` (performance
-  class, the same one the customs shop shows), `rpemotes-reborn` (tablet emote while browsing),
+  class, the same one the customs shop shows, and drawing garage zones in the panel through its
+  `DrawZone` export), `rpemotes-reborn` (tablet emote while browsing),
   `ox_inventory` (trunk and glovebox on the screen)
 
 ## Installation

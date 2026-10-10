@@ -258,14 +258,8 @@
         "admin": {}
     },
     "createzone": {
-        "title": "Criar Zona",
-        "place": "Clique esquerdo — adicionar ponto",
-        "height": "Scroll — altura: %s",
-        "undo": "Backspace — desfazer",
-        "finish": "Enter — finalizar",
-        "cancel": "ESC — cancelar",
-        "points": "Pontos: %s",
-        "need3": "Coloque ao menos 3 pontos."
+        "title": "Desenhando a zona da garagem",
+        "unavailable": "O desenho de zona precisa do mri_Qbox atualizado."
     },
     "ui": {
         "settings": {

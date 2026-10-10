@@ -255,14 +255,8 @@
         "admin": {}
     },
     "createzone": {
-        "title": "Create Zone",
-        "place": "Left click — add point",
-        "height": "Scroll — height: %s",
-        "undo": "Backspace — undo",
-        "finish": "Enter — finish",
-        "cancel": "ESC — cancel",
-        "points": "Points: %s",
-        "need3": "Place at least 3 points."
+        "title": "Drawing the garage zone",
+        "unavailable": "Drawing zones needs an up to date mri_Qbox."
     },
     "ui": {
         "settings": {
