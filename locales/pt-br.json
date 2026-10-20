@@ -178,7 +178,6 @@
         "buy": "Comprar",
         "transfer_disabled": "Transferência de veículos está desabilitada.",
         "transfer_title": "Transferir Veículo",
-        "transfer_target_id": "ID do jogador de destino",
         "transfer_ok": "Veículo transferido com sucesso.",
         "transfer_fail": "Falha na transferência.",
         "swap_disabled": "Troca de garagem está desabilitada.",
@@ -240,7 +239,11 @@
         "sold": "Veículo vendido por R$ %s.",
         "sell_not_stored": "Só dá para vender um veículo guardado na garagem.",
         "sell_unavailable": "Este veículo não pode ser vendido aqui.",
-        "sell_financed": "Este veículo ainda está sendo financiado."
+        "sell_financed": "Este veículo ainda está sendo financiado.",
+        "transfer_pick": "Jogadores perto de você",
+        "transfer_refresh": "Atualizar",
+        "transfer_nobody": "Ninguém perto. Chame a pessoa para perto de você.",
+        "transfer_too_far": "Essa pessoa não está mais perto de você."
     },
     "status": {
         "in": "Na Garagem",

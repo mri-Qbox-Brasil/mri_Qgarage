@@ -193,6 +193,29 @@ lib.callback.register("mri_Qgarage:cb_server:swapGarage", function (source, clie
     return swapped
 end)
 
+local TRANSFER_RANGE <const> = 10.0
+
+--- Players near enough to receive a car: the same reach the transfer checks
+local function transferTargets(src)
+    local from = GetEntityCoords(GetPlayerPed(src))
+    local list = {}
+    for _, id in ipairs(GetPlayers()) do
+        id = tonumber(id)
+        if id ~= src then
+            local distance = #(GetEntityCoords(GetPlayerPed(id)) - from)
+            if distance <= TRANSFER_RANGE and fw.getPlayer(id) then
+                list[#list + 1] = { id = id, name = fw.getName(id), distance = math.floor(distance + 0.5) }
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.distance < b.distance end)
+    return list
+end
+
+lib.callback.register('mri_Qgarage:cb_server:transferTargets', function(src)
+    return transferTargets(src)
+end)
+
 lib.callback.register("mri_Qgarage:cb_server:transferVehicle", function (src, clientData)
     if not Config.TransferVehicle or not Config.TransferVehicle.enable then return false end
     if type(clientData) ~= "table" or not clientData.plate then return false end
@@ -200,10 +223,12 @@ lib.callback.register("mri_Qgarage:cb_server:transferVehicle", function (src, cl
         return false, locale("notify.error.cannot_transfer_to_myself")
     end
 
-    local tid = clientData.targetSrc
-    if not fw.getPlayer(tid) then
-        return false, locale("notify.error.player_offline", tid)
+    local tid = tonumber(clientData.targetSrc)
+    local near = false
+    for _, p in ipairs(tid and transferTargets(src) or {}) do
+        if p.id == tid then near = true break end
     end
+    if not near then return false, locale('garage.transfer_too_far') end
 
     -- Validate BEFORE charging so a forbidden/failed transfer never takes money:
     -- 1) price is server-authoritative (never trust the client),
@@ -218,7 +243,9 @@ lib.callback.register("mri_Qgarage:cb_server:transferVehicle", function (src, cl
     end
 
     local success = Vehicles.updateVehicleOwner(src, tid, clientData.plate)
+    if not success and price > 0 then fw.addMoney(src, "cash", price) end
     if success then
+        QG.parking.setOwner(clientData.plate, fw.getIdentifier(tid))
         utils.notify(tid, locale("notify.success.transferveh.target", fw.getName(src), clientData.garage), "success")
         QG.log('economy', 'transfer', src, { { 'plate', clientData.plate }, { 'target', ('%s (%s)'):format(fw.getName(tid), fw.getIdentifier(tid)) }, { 'price', price } })
     end
@@ -286,6 +313,11 @@ local function validGarage(data)
     return data.type == nil or type(data.type) == 'table'
 end
 
+--- Garages and interiors as the server has them: the client's own files are the ones from the resource start
+lib.callback.register('mri_Qgarage:cb_server:getGarageData', function()
+    return { garages = GarageZone, interiors = Interiors }
+end)
+
 --- Admin writes to data/garages.json: answered, so the panel only says "saved" when it was
 ---@param opts {create: boolean?, oldLabel: string?}?
 lib.callback.register('mri_Qgarage:cb_server:saveGarage', function(source, label, data, opts)
@@ -331,6 +363,11 @@ local function getSpawnCoords(src, coords, gz)
     end
 
     if #(GetEntityCoords(GetPlayerPed(src)) - coords.xyz) <= SPAWN_DISTANCE then return coords end
+
+    -- one of the garage's own spots, wherever the player stands in the zone
+    for _, s in ipairs(gz and type(gz.spawnPoint) == 'table' and gz.spawnPoint or {}) do
+        if tonumber(s.x) and #(coords.xyz - vec3(s.x, s.y, s.z)) <= 3.0 then return coords end
+    end
 
     -- leaving an interior teleports the player right before asking, the server may still have the old position
     local points = gz and gz.zones and gz.zones.points

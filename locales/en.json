@@ -175,7 +175,6 @@
         "buy": "Buy",
         "transfer_disabled": "Vehicle transfer is disabled.",
         "transfer_title": "Transfer Vehicle",
-        "transfer_target_id": "Target player ID",
         "transfer_ok": "Vehicle transferred successfully.",
         "transfer_fail": "Transfer failed.",
         "swap_disabled": "Garage swap is disabled.",
@@ -237,7 +236,11 @@
         "sold": "Vehicle sold for $%s.",
         "sell_not_stored": "Only a vehicle stored in the garage can be sold.",
         "sell_unavailable": "This vehicle cannot be sold here.",
-        "sell_financed": "This vehicle is still being financed."
+        "sell_financed": "This vehicle is still being financed.",
+        "transfer_pick": "Players near you",
+        "transfer_refresh": "Refresh",
+        "transfer_nobody": "Nobody nearby. Call the person over.",
+        "transfer_too_far": "That person is no longer near you."
     },
     "status": {
         "in": "In Garage",

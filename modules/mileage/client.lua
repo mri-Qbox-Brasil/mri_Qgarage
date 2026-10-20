@@ -4,8 +4,11 @@ local TICK <const> = 2000
 local SEND_EVERY <const> = 60000
 local MAX_STEP <const> = 250.0 -- meters per tick, a longer jump is a teleport
 
-local function send(plate, meters)
+-- the plate is read when sending: a car taken out gets its saved plate a moment after the player sits
+local function send(vehicle, plate, meters)
+    if DoesEntityExist(vehicle) then plate = utils.string.trim(GetVehicleNumberPlateText(vehicle)) end
     if meters >= 1 then TriggerServerEvent('mri_Qgarage:server:addMileage', plate, math.floor(meters)) end
+    return plate
 end
 
 local function track(vehicle)
@@ -21,11 +24,11 @@ local function track(vehicle)
             if step <= MAX_STEP then meters += step end
             last = pos
             if GetGameTimer() - lastSend >= SEND_EVERY then
-                send(plate, meters)
+                plate = send(vehicle, plate, meters)
                 meters, lastSend = 0.0, GetGameTimer()
             end
         end
-        send(plate, meters)
+        send(vehicle, plate, meters)
     end)
 end
 

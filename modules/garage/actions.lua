@@ -26,6 +26,11 @@ RegisterNUICallback('vehicleAction_transfer', function(data, cb)
     cb({ ok = ok == true, msg = msg or (ok and locale('garage.transfer_ok') or locale('garage.transfer_fail')) })
 end)
 
+--- Players near enough to receive the car
+RegisterNUICallback('garageTransferTargets', function(_, cb)
+    cb({ players = lib.callback.await('mri_Qgarage:cb_server:transferTargets', false) or {} })
+end)
+
 --- Public garages the car can be moved to (not impound / job / gang, not the current one)
 RegisterNUICallback('garageSwapTargets', function(data, cb)
     local from = currentGarageName(data)

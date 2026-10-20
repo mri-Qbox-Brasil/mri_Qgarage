@@ -6,6 +6,10 @@ storage = {}
 ---@param oldLabel string? previous label when renaming
 ---@return boolean
 function storage.SaveGarage(label, data, oldLabel)
+    if QG.garagesBroken then
+        lib.print.error(('data/garages.json is broken, not saving garage %s over it'):format(label))
+        return false
+    end
     if oldLabel and oldLabel ~= label then GarageZone[oldLabel] = nil end
     GarageZone[label] = data
 

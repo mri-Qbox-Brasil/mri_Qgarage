@@ -1,6 +1,6 @@
 fx_version 'cerulean'
 game 'gta5'
-version '2.4.0'
+version '2.4.1'
 author 'MRI Qbox Brasil'
 description 'Garage system with purchasable instanced interiors for Qbox (QBCore-compatible via qbx_core)'
 
@@ -38,7 +38,9 @@ files {
     'locales/*.json',
     'data/peds.json',
     'data/garages.json',
+    'data/garages.default.json',
     'data/interiors.json',
+    'data/interiors.default.json',
     'data/scene.json',
     'data/sounds.json',
     -- libs reusáveis (require) + ferramentas do criador (require, admin) + valet (require)

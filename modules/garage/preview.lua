@@ -11,6 +11,8 @@ local Scene = lib.loadJson('data.scene')
 local Preview = {}
 local VehicleShow = nil
 local previewSpot = nil -- kept while the garage is open, so switching cars doesn't move the stage
+local stageOnSpot = false -- the preview stands on one of the garage's spots
+local stageKind = nil     -- vehicle type of that spot (a boat spot is not a car spot)
 local stageToken = 0    -- bumps on every swap and close, stale fades and loads stop
 local stage = { open = false, hidingPed = false, browsing = false }
 local partsReady = nil -- the preview car whose saved parts are already on it (the rating reads them)
@@ -110,12 +112,36 @@ local function startStageLights()
     end)
 end
 
---- Where the preview car stands and which side the camera takes, chosen together: the first
---- free spot whose shot keeps the player out of frame, else the first free spot
+--- First free spot of the open garage for this model's type: the car is shown and handed out there
+---@return vector4? spot
+local function garageSpot(model, kind)
+    local spots = QG.currentGarage and QG.currentGarage.spawnpoint
+    if type(spots) == 'vector4' then spots = { spots } end -- a house garage has one spot
+    if type(spots) ~= 'table' then return end
+    local models = GarageZone[QG.currentGarage.garage] and GarageZone[QG.currentGarage.garage].spawnPointVehicle or {}
+    for i, s in ipairs(spots) do
+        local spotModel = models[i]
+        local fits = not spotModel or utils.getCategoryByClass(GetVehicleClassFromName(spotModel)) == kind
+        if fits and tonumber(s.x) and tonumber(s.y) and tonumber(s.z) then
+            local pose = vec4(s.x + 0.0, s.y + 0.0, s.z + 0.0, (tonumber(s.w) or 0) + 0.0)
+            local free, origin = Ghost.isSpotFree(model, pose, cache.ped)
+            if free then return vec4(origin.x, origin.y, origin.z, pose.w) end
+        end
+    end
+end
+
+--- Where the preview car stands and which side the camera takes, chosen together: a free spot of
+--- the garage when it has spots, else around the player, keeping the player out of frame if it can
 ---@return vector4 spot
 ---@return number yaw
 ---@return boolean playerOut
-local function planStage(model)
+---@return boolean onSpot
+local function planStage(model, kind)
+    local onSpot = garageSpot(model, kind)
+    if onSpot then
+        local yaw, playerOut = Cam.planShot(model, onSpot)
+        return onSpot, yaw, playerOut, true
+    end
     local ped = cache.ped
     local heading = GetEntityHeading(ped) + 90.0
     -- JSON gives 6 as an integer, and natives read an integer as float bits (~0)
@@ -127,13 +153,13 @@ local function planStage(model)
         if free then
             local spot = vec4(origin.x, origin.y, origin.z, heading)
             local yaw, playerOut = Cam.planShot(model, spot)
-            if playerOut then return spot, yaw, true end
+            if playerOut then return spot, yaw, true, false end
             fallback = fallback or { spot, yaw }
         end
     end
-    if fallback then return fallback[1], fallback[2], false end
+    if fallback then return fallback[1], fallback[2], false, false end
     local p = GetOffsetFromEntityInWorldCoords(ped, 0.0, d, 0.5)
-    return vec4(p.x, p.y, p.z, heading), 35.0, false
+    return vec4(p.x, p.y, p.z, heading), 35.0, false, false
 end
 
 --- Called before the NUI opens. Nothing cuts: the camera leaves from the gameplay camera
@@ -166,7 +192,7 @@ local function destroyPreview(dropCar)
             fadeEntity(VehicleShow, GetEntityAlpha(VehicleShow), 0, Scene.carFadeOut, stageToken, true)
         end
     end
-    VehicleShow, previewSpot = nil, nil
+    VehicleShow, previewSpot, stageOnSpot, stageKind = nil, nil, false, nil
 
     -- the player comes back mid-motion, while the eye follows the camera
     if stage.hidingPed then
@@ -283,6 +309,11 @@ function Preview.spot()
     return previewSpot
 end
 
+--- The preview stands on a spot of the garage: the car comes out there, no ghost to place
+function Preview.onGarageSpot()
+    return stageOnSpot
+end
+
 RegisterNUICallback('closeUI', function(data, cb)
     SetNuiFocus(false, false)
     utils.uiSound('close')
@@ -304,8 +335,14 @@ RegisterNUICallback('previewVehicle', function(data, cb)
     lib.requestModel(model, 15000)
 
     local first = previewSpot == nil
+    local kind = utils.getCategoryByClass(GetVehicleClassFromName(model))
     local yaw, playerOut
-    if first then previewSpot, yaw, playerOut = planStage(model) end
+    -- a boat in a garage with car and boat spots moves to a boat spot
+    if first or (stageOnSpot and kind ~= stageKind) then
+        local spot, y, out, onSpot = planStage(model, kind)
+        previewSpot, stageOnSpot, stageKind = spot, onSpot, kind
+        if first then yaw, playerOut = y, out end
+    end
     -- another car was picked while this one loaded
     if token ~= stageToken then return cb({}) end
 

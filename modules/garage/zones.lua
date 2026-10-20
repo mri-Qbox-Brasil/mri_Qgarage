@@ -188,5 +188,10 @@ end)
 CreateThread(function()
     -- set by the player-loaded event, or by the bridge when the resource restarts mid-session
     while not fw.playerLoaded do Wait(500) end
+    local data = lib.callback.await('mri_Qgarage:cb_server:getGarageData', false)
+    if type(data) == 'table' then
+        if type(data.garages) == 'table' then QG.replaceData(GarageZone, QG.normalizeGarages(data.garages)) end
+        if type(data.interiors) == 'table' then QG.replaceData(Interiors, data.interiors) end
+    end
     QG.zones.refresh()
 end)

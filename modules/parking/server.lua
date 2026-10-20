@@ -46,6 +46,8 @@ CreateThread(function()
     ]])
     for _, r in ipairs(MySQL.query.await('SELECT * FROM mri_qgarage_parked') or {}) do
         rows[r.plate] = { plate = r.plate, citizenid = r.citizenid, model = r.model, props = json.decode(r.props or '{}') or {}, coords = vec4(r.x, r.y, r.z, r.w) }
+        -- players online on a restart asked for the spots before the rows were loaded
+        TriggerClientEvent('mri_Qgarage:client:parkedSpot', -1, r.plate, spotOf(rows[r.plate]))
     end
     publishEnabled()
 end)
@@ -74,6 +76,18 @@ function QG.parking.forget(plate)
     rows[plate], spawned[plate] = nil, nil
     MySQL.query('DELETE FROM mri_qgarage_parked WHERE plate = ?', { plate })
     TriggerClientEvent('mri_Qgarage:client:parkedSpot', -1, plate, nil)
+end
+
+--- A parked car changed hands: the limit and the logs count it for the new owner
+---@param plate string the real plate or the fake one on the car
+function QG.parking.setOwner(plate, citizenid)
+    for _, row in pairs(rows) do
+        if row.plate == plate or utils.string.trim(row.props.plate or '') == utils.string.trim(plate) then
+            row.citizenid = citizenid
+            MySQL.update('UPDATE mri_qgarage_parked SET citizenid = ? WHERE plate = ?', { citizenid, row.plate })
+            return
+        end
+    end
 end
 
 local function tag(entity, plate)

@@ -38,6 +38,9 @@ in-game admin panel.
 
 With the MRI installer it is installed and kept up to date for you; `data/garages.json`,
 `data/interiors.json`, `data/vehiclesname.json` and `data/settings.json` are kept on updates.
+The garage and interior lists that ship are `data/garages.default.json` and
+`data/interiors.default.json`: on the first start the server copies them to `data/garages.json` and
+`data/interiors.json`, which only the panel writes and which stay out of git.
 `data/settings.json` is written by the Ajustes tab and holds the Discord webhooks: it is never sent
 to players and stays out of git.
 
@@ -137,6 +140,9 @@ stays home. Admins still edit and test interiors in the panel, which shows the n
 - **Take out, `ghost` mode:** a ghost of the car follows the aim (up to 15 m), green on a free spot
   and red when something is in the way. Scroll or left/right rotate, E, Enter or left click place it,
   X, Backspace or right click cancel.
+- **Garage with spots:** the car is shown on the first free spot that fits its type (a boat on a
+  boat spot) and comes out there in both modes, with no ghost to place. When every spot is taken it
+  falls back to the stage around the player.
 - **Storing:** the camera goes to the driver side, the player switches the car off, steps out,
   walks a few steps and locks it with the key fob; the car fades and the server removes it.
 - At night (fading in from 18h to 20h and out from 5h to 7h) the preview car gets showroom lights

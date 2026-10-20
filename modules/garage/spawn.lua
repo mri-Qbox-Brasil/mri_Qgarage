@@ -145,9 +145,11 @@ local function takeOut(data, depot)
     local fleetMode = Config.FleetTakeoutMode
     if fleet and (fleetMode == 'walk' or fleetMode == 'ghost') then mode = fleetMode end
     if mode == 'walk' and takeOutWalkIn(data, depot) then return end
+    -- the garage's spot the preview stood on: the car comes out there, the ghost is for garages without spots
+    local spot = Preview.onGarageSpot() and Preview.spot()
     destroyPreview()
 
-    local coords = pickTakeoutCoords(data.model, data.plate)
+    local coords = spot or pickTakeoutCoords(data.model, data.plate)
     if coords then
         spawnvehicle({ model = data.model, plate = data.plate, coords = coords, garage = currentGarageName(data) }, depot)
     end

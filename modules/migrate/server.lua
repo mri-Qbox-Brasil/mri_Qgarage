@@ -88,7 +88,7 @@ CreateThread(function()
         if count > 0 then lib.print.info(('%d nomes de veiculo passaram do vehiclesname.json para o banco'):format(count)) end
     end
 
-    if GetResourceKvpString(KVP_RHD) then return end
+    if GetResourceKvpString(KVP_RHD) or QG.garagesBroken then return end
     local oldGarages, oldNames, from = loadOld()
     if not oldGarages then return done(KVP_RHD) end
 
