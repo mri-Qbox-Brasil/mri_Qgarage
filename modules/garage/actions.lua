@@ -78,6 +78,12 @@ RegisterNUICallback('vehicleAction_copyKey', function(data, cb)
     cb({ ok = true, msg = locale('garage.key_copied') })
 end)
 
+RegisterNUICallback('vehicleAction_sell', function(data, cb)
+    if not data or not data.plate then return cb({ ok = false, msg = locale('garage.veh_data_invalid') }) end
+    local ok, msg = lib.callback.await('mri_Qgarage:cb_server:sellVehicle', false, data.plate)
+    cb({ ok = ok == true, msg = msg })
+end)
+
 --- NUI: mark an on-street vehicle on the player's GPS.
 RegisterNUICallback('locateVehicle', function(data, cb)
     SetNuiFocus(false, false)

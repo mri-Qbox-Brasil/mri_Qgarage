@@ -10,8 +10,13 @@ local textShown = {} ---@type table<string, boolean> interaction text per zone
 ---@return boolean
 function QG.zones.authorize(key, val)
     if not val.impound then
-        if val.gang then if not utils.GangCheck({garage = key, gang = val.gang}) then return false end end
-        if val.job then if not utils.JobCheck({garage = key, job = val.job}) then return false end end
+        if type(val.owners) == 'table' and not val.owners[fw.player.citizenid] then return false end
+        -- jobs and gangs are one list: any listed group opens the garage
+        if (val.job or val.gang)
+            and not (val.job and utils.JobCheck({garage = key, job = val.job}))
+            and not (val.gang and utils.GangCheck({garage = key, gang = val.gang})) then
+            return false
+        end
     end
 
     return true
@@ -30,8 +35,11 @@ function QG.zones.refresh ()
     QG.zones.currentNpc = nil
 
     for k, v in pairs(GarageZone) do
+        -- ox_lib reads points[i].xy on non-planar zones, so json tables must become vec3
+        local points = {}
+        for i, point in ipairs(v.zones.points) do points[i] = vec3(point.x, point.y, point.z) end
         local zoneOptions = {
-            points = v.zones.points,
+            points = points,
             thickness = v.zones.thickness,
         }
 
@@ -42,6 +50,7 @@ function QG.zones.refresh ()
             type = v.type,
             spawnpoint = v.spawnPoint,
             vehicles = v.vehicles,
+            job = v.job,
             ignoreDist = true
         }
 

@@ -50,6 +50,7 @@ function fw.getBaseGroups(named)
             local data = {
                 value = k,
                 label = v.label,
+                kind = 'job',
                 grades = fw.getGroupGrades(v)
             }
             if named then
@@ -64,6 +65,7 @@ function fw.getBaseGroups(named)
             local data = {
                 value = k,
                 label = v.label,
+                kind = 'gang',
                 grades = fw.getGroupGrades(v)
             }
             if named then
@@ -107,6 +109,7 @@ local function setPlayerData(PlayerData)
     local Job = PlayerData.job
     local Gang = PlayerData.gang
 
+    fw.player.citizenid = PlayerData.citizenid
     fw.player.name = Charinfo.firstname .. " " .. Charinfo.lastname
     fw.player.money = PlayerData.money
 
@@ -141,6 +144,7 @@ if not isServer then
         if not PlayerData or not PlayerData.citizenid then return end -- fresh join: the event handles it
 
         local charinfo = PlayerData.charinfo or {}
+        fw.player.citizenid = PlayerData.citizenid
         fw.player.name = ('%s %s'):format(charinfo.firstname or '', charinfo.lastname or '')
         fw.player.money = PlayerData.money
 
@@ -192,6 +196,12 @@ if isServer then
         local p = QBCore.Functions.GetPlayer(src)
         if not p then return false end
         return p.Functions.RemoveMoney(type, amount, '')
+    end
+
+    function fw.addMoney(src, type, amount, reason)
+        local p = QBCore.Functions.GetPlayer(src)
+        if not p then return false end
+        return p.Functions.AddMoney(type, amount, reason or '')
     end
 
     --- Get Player Name

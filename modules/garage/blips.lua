@@ -17,7 +17,8 @@ function QG.blips.refresh ( data )
 
     GarageBlip = {}
     for k, v in pairs(data) do
-        if v.blip then
+        -- a garage of chosen players only shows on their map
+        if v.blip and (type(v.owners) ~= 'table' or v.owners[fw.player.citizenid]) then
             local location ---@as vector3
             local points = v.zones.points
            

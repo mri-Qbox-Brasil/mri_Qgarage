@@ -8,13 +8,18 @@ in-game admin panel.
 
 - **Garage types:** public, house, job and gang, shared, impound, boat and aircraft.
 - **Garage screen:** the camera glides to your car in a showroom shot, with brand, plate, condition,
-  performance class and the trunk and glovebox contents. Cars are a strip at the bottom; transfer,
-  swap garage, rename, copy key and pay the impound happen without leaving the screen.
+  performance class, mileage and the trunk and glovebox contents. Cars are a strip at the bottom;
+  transfer, swap garage, rename, copy key, sell and pay the impound happen without leaving the screen.
 - **Take out and store as a scene:** the character walks into the car and drives off, or places it
-  with a ghost; storing switches the car off, steps out and locks it with the key fob.
+  with a ghost; storing switches the car off, steps out (the passengers too) and locks it with the
+  key fob.
+- **Street parking:** park the car anywhere from the radial; it stays there through restarts until
+  someone drives it. See [Street parking](#street-parking).
+- **Discord logs** by category (store and take out, money, impound, admin, parking).
 - **Police impound** with fines, release date and payment by the owner.
-- **Admin panel:** `/admingarage`, or a tab inside `mri_Qadmin`. Create and edit garages, zones,
-  blips, markers, jobs and gangs, slots and service vehicles, without restarting.
+- **Admin panel:** `/admingarage`, or a tab inside `mri_Qadmin`. Create and edit garages, zones
+  (polygon or circle), blips, markers, jobs and gangs, owners, slots and service vehicles, and the
+  server options in the Ajustes tab, without restarting.
 - **Instanced interiors** (walk-in showrooms in a private routing bucket). Shipped as "coming soon",
   see [Interiors](#interiors).
 - Imports garages and custom names from **rhd_garage** on its own.
@@ -32,15 +37,17 @@ in-game admin panel.
 ## Installation
 
 With the MRI installer it is installed and kept up to date for you; `data/garages.json`,
-`data/interiors.json` and `data/vehiclesname.json` are kept on updates.
+`data/interiors.json`, `data/vehiclesname.json` and `data/settings.json` are kept on updates.
+`data/settings.json` is written by the Ajustes tab and holds the Discord webhooks: it is never sent
+to players and stays out of git.
 
 By hand:
 
 1. Put `mri_Qgarage` in your resources and `ensure` it after the requirements.
 2. Nothing to import: on start it creates what it needs (`police_impound`, `mri_garage_interiors`,
-   the `vehicle_name` and `deformation` columns and the plate indexes). The `sql/` folder is only a
+   `mri_qgarage_parked`, the `vehicle_name` and `deformation` columns and the plate indexes). The `sql/` folder is only a
    reference for servers without `qbx_vehicles`.
-3. Review `config.lua` and create your garages with `/admingarage`.
+3. Open `/admingarage`: create the garages and set the options in the Ajustes tab.
 
 ### Coming from rhd_garage
 
@@ -53,21 +60,12 @@ same tables. It runs once per server (resource KVP `migrate:rhd_garage`).
 
 ## Configuration
 
-Main options in `config.lua`:
+Every option is edited in game, in the **Ajustes** tab of the admin panel, and applies at once on
+the server and for every player, without a restart. `config.lua` only holds the first values, used
+while `data/settings.json` does not have that option yet, so a server that edited it keeps them.
 
-| Option | What |
-|---|---|
-| `Target`, `RadialMenu` | `ox` or `qb` |
-| `FuelScript` | `ox_fuel`, `LegacyFuel`, `ps-fuel` or `cdn-fuel` |
-| `TakeoutMode` | `walk` (the character walks into the car) or `ghost` (the player places it) |
-| `SpawnInVehicle` | put the player in the car on take out (ghost mode) |
-| `VehiclesInAllGarages` | every car shows in every garage |
-| `DisableVehicleCamera` | no camera on the garage screen and on storing |
-| `TransferVehicle`, `SwapGarage`, `ChangeVehName`, `GiveKeys` | on/off and price of each action |
-| `ImpoundPrice` | impound fee per vehicle class, when the car has no stored price |
-| `UsePoliceImpound`, `PoliceImpound` | police impound: allowed jobs, lots, `maxFine` |
-| `UseJobVechileShop`, `JobVehicleShop` | job vehicle shop (NPC, models, price per rank) |
-| `Interior` | interiors on/off and the key used inside |
+Target (`ox_target` or `qb-target`), radial menu and fuel script are detected from what the
+server runs.
 
 Scene timings live in `data/scene.json` and the UI sounds in `data/sounds.json`
 (see [Tuning the scene](#tuning-the-scene)).
@@ -78,10 +76,32 @@ Open it with `/admingarage` (ace `command.admingarage`, given to `group.admin`) 
 Garages tab of `mri_Qadmin` (permission `mri_Qgarage.admin`).
 
 - **New garage:** name, vehicle types, impound or shared, how it opens (radial, key or NPC), slots
-  and interior. The zone is drawn in the world: aim and left click to drop points, scroll for the
-  height, Backspace undoes, Enter finishes, Esc cancels.
+  and interior. The zone is drawn in the world, as a polygon (aim and left click to drop points,
+  scroll for the height, Backspace undoes, Enter finishes, Esc cancels) or as a circle (click the
+  centre, scroll for the radius, Enter finishes).
 - **Edit a garage:** rename, move the zone, teleport, blip, marker, jobs and gangs with the
-  minimum grade, slots (place, list, teleport to each, delete), service vehicles and interiors.
+  minimum grade, owners, slots (place, list, teleport to each, delete), service vehicles and
+  interiors. **Owners** are picked from the online players: with anyone listed, only they use the
+  garage and see its blip.
+- **Ajustes tab** (server options, saved in `data/settings.json`):
+  - general: how the car comes out (getting into the preview car or placing it), starting inside
+    the car, every car in every garage, the camera scene;
+  - garage actions: transfer, move to another garage, rename and key copy, each on or off with a
+    ready-made price, plus the key on take out and the temporary key;
+  - depot fee: one price for every vehicle, or per vehicle type;
+  - police impound: on or off, highest fine, jobs with the minimum grade, lots drawn in the world
+    with name and blip, go there;
+  - job vehicle shop: per job, the NPC (placed with a ghost, the wheel picks the model), where the
+    car appears, the vehicles with name, ready-made price, plate start and the grades that buy;
+  - interiors: open to players or not, and how long the entry scene takes;
+  - storing with passengers: they step out with the driver, or storing is refused while another
+    player is inside;
+  - selling at the garage: off by default, the garage pays a chosen percentage of the vehicle price
+    in the shared vehicle list (financed cars cannot be sold);
+  - street parking: on or off, cars per player, no parking inside garage zones, no-parking zones
+    drawn in the world;
+  - Discord logs: a main webhook and, per category, on or off and an optional own webhook, with a
+    test button.
 - Every edit is checked and saved by the server, which answers before the panel shows it as saved:
   a duplicate name, a zone with fewer than 3 points or a missing permission comes back as an error
   and nothing changes. World tools (zone, NPC, slots, points) hide the panel and bring it back when
@@ -157,13 +177,45 @@ All of them update live. With the `liquid` theme the game shows blurred behind t
 the action sheets and the car strip (a WebGL frame of the game, the FiveM browser cannot blur it with
 CSS); the other themes use a dark tint so the screen stays readable over a bright scene.
 
+## Street parking
+
+While driving their own car, the player picks **Park here** on the radial. The server checks the
+owner, the per-player limit, the distance to other parked cars, the no-parking zones and the garage
+zones; then saves the condition, locks the car and keeps it in `mri_qgarage_parked`. After a
+restart the car is created again when a player comes near it. Whoever takes the driver seat takes
+it out of the parked state (the owner with the key, or a thief). While parked the car is out of
+the garage: the garage screen shows it on the street with the GPS, and it cannot be taken out.
+
+## Exports
+
+Server:
+
+```lua
+exports.mri_Qgarage:IsVehicleOut(plate)                 -- boolean
+exports.mri_Qgarage:IsVehicleImpounded(plate)           -- boolean
+exports.mri_Qgarage:GetVehicleGarage(plate)             -- string?
+exports.mri_Qgarage:ReturnVehicleToGarage(plate, garage?) -- boolean
+exports.mri_Qgarage:IsPlateParked(plate)                -- boolean
+exports.mri_Qgarage:GetParkedVehicles(citizenid)        -- {plate, model, coords}[]
+```
+
+Server events (`AddEventHandler`):
+
+```lua
+'mri_Qgarage:server:vehicleStored'    -- src, plate, garage
+'mri_Qgarage:server:vehicleTakenOut'  -- src, plate, netId
+'mri_Qgarage:server:vehicleImpounded' -- src, plate, fine, lot
+```
+
+Mileage reads `player_vehicles.drivingdistance` (meters). `qbx_mechanicjob` counts it when it is
+started; without it the garage counts it.
+
 ## How it works
 
 - **The server decides.** Owner, model, mods and state come from the database; the client only
   picks the spot. Prices come from the config. The police fine is charged by the server (the owner
   only picks cash or bank); impounding reads owner and car from the database and caps the fine at
-  `PoliceImpound.maxFine`; the job shop charges, picks the plate and registers the car before
-  creating it. Car details, location and garage lists are only answered to the owner or to who may
+  `PoliceImpound.maxFine`. Car details, location and garage lists are only answered to the owner or to who may
   use that garage.
 - **Take out is confirmed.** The car is marked as out at once, so nobody takes it twice, and the
   client confirms when it receives it. Without that in 15 s, or if the player leaves, the server
@@ -179,7 +231,7 @@ Feature first: each domain lives in `modules/<feature>/` with `client.lua` and `
 side, and the parts call each other through `QG.*` (the exports are for other resources).
 
 ```
-config.lua      configuration
+config.lua      first values of the Ajustes options
 data/           garages, interiors, scene, sounds, NPC models
 modules/
   core/         data, utils (shared), db, storage (server)
@@ -187,7 +239,9 @@ modules/
   bridge/       framework, houses, radial menu
   garage/       zones, blips, markers, preview, spawn, menu, store, actions
   admin/        panel, zone drawer, NPC and slot placers
-  interior/ impound/ jobshop/ vehicles/ migrate/ theme/
+  interior/ impound/ fleet/ vehicles/ migrate/ theme/
+  settings/     server options (data/settings.json)
+  logs/ mileage/ parking/ exports/
 web/            garage screen and admin panel (React, Vite)
 ```
 

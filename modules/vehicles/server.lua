@@ -182,6 +182,17 @@ function Vehicles.platesOnStreet()
     return plates
 end
 
+--- What the garage pays for a car, nil when selling is off or the model has no price
+---@param model string
+---@return integer?
+function Vehicles.sellPrice(model)
+    local sell = QG.settings.get('sell')
+    if not sell.enabled then return end
+    local percent = math.min(math.max(sell.percent, 1), 100)
+    local price = math.floor((tonumber(fw.getSharedVehicle(model).price) or 0) * percent / 100)
+    return price > 0 and price or nil
+end
+
 --- Name shown for a vehicle record: the custom name, else brand and model
 ---@param row table from getPlayerVehicleByPlate
 ---@return string
@@ -214,7 +225,8 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                 fuel,
                 engine,
                 body,
-                deformation
+                deformation,
+                drivingdistance
             FROM player_vehicles WHERE citizenid = ?
         ]]
 
@@ -232,7 +244,8 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                 fuel,
                 engine,
                 body,
-                deformation
+                deformation,
+                drivingdistance
             FROM player_vehicles WHERE citizenid = ? AND garage = ? AND state = ?
         ]]
 
@@ -254,6 +267,7 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                         pv.engine,
                         pv.body,
                         pv.deformation,
+                        pv.drivingdistance,
                         p.charinfo
                     FROM player_vehicles pv LEFT JOIN players p ON p.citizenid = pv.citizenid WHERE pv.garage = ? AND pv.state = ?
                 ]]
@@ -272,7 +286,8 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                     fuel,
                     engine,
                     body,
-                    deformation FROM player_vehicles WHERE citizenid = ? AND state = 0
+                    deformation,
+                    drivingdistance FROM player_vehicles WHERE citizenid = ? AND state = 0
             ]]
             value = {Identifier}
         end
@@ -305,7 +320,9 @@ function Vehicles.getPlayerVehiclesByGarage(src, garage, filter)
                 fakeplate = fakeplate,
                 depotprice = depotprice,
                 deformation = deformation,
-                onStreet = onStreet[utils.string.trim(plate)] or (fakeplate and onStreet[utils.string.trim(fakeplate)]) or false
+                mileage = math.floor((tonumber(data.drivingdistance) or 0) / 1000),
+                sellPrice = state == 1 and not filter.shared and Vehicles.sellPrice(model) or nil,
+                onStreet = onStreet[utils.string.trim(plate)] or (fakeplate and onStreet[utils.string.trim(fakeplate)]) or QG.parking.isParked(plate)
             }
 
             if filter.shared then
@@ -451,6 +468,8 @@ lib.callback.register('mri_Qgarage:cb_server:getoutsideVehicleCoords', function(
     if type(plate) ~= 'string' or not Vehicles.getVehicleOwnerByPlate(source, plate, { onlyOwner = true }) then return end
     local vehicle = vehFuncS.getOutsideVehicleByPlate(plate)
     if vehicle and vehicle.exist then return vehicle.coords end
+    local parked = QG.parking.coords(plate)
+    if parked then return parked end
 
     local gz = type(garage) == 'string' and GarageZone[garage]
     if not gz or gz.impound then return end

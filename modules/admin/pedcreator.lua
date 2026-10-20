@@ -6,6 +6,7 @@ local curPed = nil
 local busycreate = false
 local glm = require "glm"
 local debugzone = require 'modules.admin.debugzone'
+local Rail = require 'modules.lib.rail'
 
 local function CancelPlacement()
     DeletePed(curPed)
@@ -24,16 +25,23 @@ local function tovec3(data)
     return results
 end
 
----@param zone {points: vector3[], thickness: number}
+---@param zone {points: vector3[], thickness: number}? without a zone the NPC can stand anywhere
 function pedcreator.start(zone)
-    if not zone then return end
     if busycreate then return end
     local pedIndex = 1
     local pedmodels = pedlist[pedIndex]
-    local points = tovec3(zone.points)
-    local polygon = glm.polygon.new(points)
+    local polygon = zone and glm.polygon.new(tovec3(zone.points))
 
-    utils.drawtext('show', locale('garage.pedcreator_help'))
+    Rail.show({
+        title = locale('rail.npc_title'),
+        hint = locale('rail.npc_hint'),
+        keys = {
+            { { '←', '→' }, locale('rail.rotate') },
+            { { 'SCROLL' }, locale('rail.change_npc') },
+            { { 'E' }, locale('rail.place'), true },
+            { { 'BACKSPACE' }, locale('rail.cancel') },
+        },
+    })
     lib.requestModel(pedmodels, 150000)
     curPed = CreatePed(0, pedmodels, 1.0, 1.0, 1.0, 0.0, false, false)
     SetEntityAlpha(curPed, 150, false)
@@ -52,9 +60,11 @@ function pedcreator.start(zone)
             local hit, coords = utils.raycastCam(20.0)
             local CurrentCoords = GetEntityCoords(curPed)
             
-            local inZone = glm.polygon.contains(polygon, CurrentCoords, zone.thickness / 4)
-            local debugColor = inZone and {r = 10, g = 244, b = 115, a = 50} or {r = 240, g = 5, b = 5, a = 50}
-            debugzone.start(polygon, zone.thickness, debugColor)
+            local inZone = not polygon or glm.polygon.contains(polygon, CurrentCoords, zone.thickness / 4)
+            if polygon then
+                local debugColor = inZone and {r = 10, g = 244, b = 115, a = 50} or {r = 240, g = 5, b = 5, a = 50}
+                debugzone.start(polygon, zone.thickness, debugColor)
+            end
 
             if hit == 1 then
                 SetEntityCoords(curPed, coords.x, coords.y, coords.z)
@@ -68,7 +78,10 @@ function pedcreator.start(zone)
             DisableControlAction(0, 15, true)
             DisableControlAction(0, 172, true)
             DisableControlAction(0, 173, true)
-            
+            DisableControlAction(0, 38, true)  -- E
+            DisableControlAction(0, 177, true) -- backspace
+            DisableControlAction(0, 200, true) -- esc, so the pause menu stays shut
+
             if IsDisabledControlPressed(0, 174) then
                 heading = heading + 0.5
                 if heading > 360 then heading = 0.0 end
@@ -114,10 +127,11 @@ function pedcreator.start(zone)
             
             SetEntityHeading(curPed, heading)
 
-            if IsDisabledControlJustPressed(0, 73) then -- X: cancel, the garage is not created
+            -- cancel: the garage is not created
+            if IsDisabledControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 73) then
                 CancelPlacement()
                 results:resolve(nil)
-            elseif IsDisabledControlJustPressed(0, 176) then
+            elseif IsDisabledControlJustPressed(0, 38) or IsDisabledControlJustPressed(0, 176) then
                 if hit == 1 then
                     if inZone then
                         pc = {
@@ -138,7 +152,7 @@ function pedcreator.start(zone)
             end
             Wait(1)
         end
-        utils.drawtext('hide')
+        Rail.finish()
     end)
 
     return Citizen.Await(results)

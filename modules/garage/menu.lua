@@ -35,23 +35,26 @@ local function openMenu(data)
     local vehicleList = {}
 
     if data.vehicles then
-        -- Admin tested vehicles
-        for i = 1, #data.vehicles do
-            local v = data.vehicles[i]
-            local vehModel = v
-            local vehName = GetLabelText(GetDisplayNameFromVehicleModel(v))
-
-            vehicleList[#vehicleList + 1] = {
-                model = vehModel,
-                vehicle_name = vehName,
-                plate = nil,
-                state = 1,
-                engine = 1000,
-                body = 1000,
-                fuel = 100,
-                depotprice = 0,
-                impound = false
-            }
+        -- fleet of a job garage: only what the player's grade reaches and the garage's vehicle types
+        local grade = data.job and utils.fleetGrade(data.job, fw.player.job) or math.huge
+        for _, e in ipairs(utils.fleetOf(data.vehicles)) do
+            local vehicleType = utils.getCategoryByClass(GetVehicleClassFromName(e.model))
+            if grade >= e.grade and lib.table.contains(data.type, vehicleType) then
+                local brand, name = fw.getVehicleNameParts(e.model)
+                vehicleList[#vehicleList + 1] = {
+                    model = e.model,
+                    fleet = true,
+                    vehicle_name = fw.getVehicleName(e.model),
+                    brand = brand,
+                    model_name = name,
+                    state = 1,
+                    engine = 1000,
+                    body = 1000,
+                    fuel = 100,
+                    depotprice = 0,
+                    impound = false
+                }
+            end
         end
     else
         local vehData = lib.callback.await('mri_Qgarage:cb_server:getVehicleList', false, data.garage, data.impound, data.shared)

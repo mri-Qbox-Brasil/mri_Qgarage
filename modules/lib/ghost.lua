@@ -3,6 +3,8 @@
 --- creator and the interior enter/exit point setup so the ghost-vehicle placement
 --- logic lives in one place.
 
+local Rail = require 'modules.lib.rail'
+
 local Ghost = {}
 
 --- Spawn a frozen, translucent, non-colliding preview vehicle.
@@ -37,10 +39,17 @@ function Ghost.placePoint(opts)
     local start = opts.initial or vec(GetEntityCoords(cache.ped), heading)
     local ghost = Ghost.createPreview(model, vec4(start.x, start.y, start.z, heading))
 
-    lib.showTextUI(
-        '[Mira] posicionar   ·   [← / →] girar   ·   [↑ / ↓] frente/trás   ·   [Scroll] altura\n[Enter] confirmar   ·   [X] cancelar',
-        { position = 'top-center' }
-    )
+    Rail.show({
+        title = locale('rail.place_title'),
+        hint = locale('rail.place_hint'),
+        keys = {
+            { { '←', '→' }, locale('rail.rotate') },
+            { { '↑', '↓' }, locale('rail.forward') },
+            { { 'SCROLL' }, locale('rail.height') },
+            { { 'E' }, locale('rail.place'), true },
+            { { 'BACKSPACE' }, locale('rail.cancel') },
+        },
+    })
 
     local result = promise.new()
     CreateThread(function()
@@ -64,7 +73,10 @@ function Ghost.placePoint(opts)
             DisableControlAction(0, 172, true) -- arrow up
             DisableControlAction(0, 173, true) -- arrow down
             DisableControlAction(0, 176, true) -- enter
+            DisableControlAction(0, 38, true)  -- E
             DisableControlAction(0, 73, true)  -- X
+            DisableControlAction(0, 177, true) -- backspace
+            DisableControlAction(0, 200, true) -- esc, so the pause menu stays shut
             DisableControlAction(0, 241, true) -- scroll up
             DisableControlAction(0, 242, true) -- scroll down
 
@@ -75,18 +87,18 @@ function Ghost.placePoint(opts)
             if IsDisabledControlPressed(0, 241) then zOffset = zOffset + 0.04 end     -- raise
             if IsDisabledControlPressed(0, 242) then zOffset = zOffset - 0.04 end     -- lower
 
-            if IsDisabledControlJustPressed(0, 176) then           -- Enter: confirm
+            if IsDisabledControlJustPressed(0, 38) or IsDisabledControlJustPressed(0, 176) then
                 local c = GetEntityCoords(ghost)
                 result:resolve(vec4(c.x, c.y, c.z, heading))
                 break
-            elseif IsDisabledControlJustPressed(0, 73) then        -- X: cancel
+            elseif IsDisabledControlJustPressed(0, 177) or IsDisabledControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 73) then
                 result:resolve(nil)
                 break
             end
             Wait(0)
         end
         if DoesEntityExist(ghost) then DeleteEntity(ghost) end
-        lib.hideTextUI()
+        Rail.finish()
     end)
 
     return Citizen.Await(result)
@@ -217,11 +229,16 @@ function Ghost.placeVehicle(opts)
                 else
                     SetEntityDrawOutlineColor(220, 40, 40, 255)
                 end
-                lib.showTextUI(
-                    (ok and 'Local livre' or 'Local ocupado ou longe demais') ..
-                    '\n[Mira] mover   ·   [Scroll] girar   ·   [E] colocar   ·   [X] cancelar',
-                    { position = 'top-center' }
-                )
+                Rail.show({
+                    title = locale('rail.vehicle_title'),
+                    counter = locale(ok and 'rail.free' or 'rail.blocked'),
+                    hint = locale('rail.vehicle_hint'),
+                    keys = {
+                        { { 'SCROLL' }, locale('rail.rotate') },
+                        { { 'E' }, locale('rail.place'), true },
+                        { { 'BACKSPACE' }, locale('rail.cancel') },
+                    },
+                })
             end
 
             -- the game must not see these keys: E opens the garage again, scroll swaps weapons
@@ -257,7 +274,7 @@ function Ghost.placeVehicle(opts)
             SetEntityDrawOutline(ghost, false)
             DeleteEntity(ghost)
         end
-        lib.hideTextUI()
+        Rail.finish()
         -- swallow the E that confirmed, so it doesn't reopen the garage on the next frame
         SetTimeout(300, function() QG.placingVehicle = false end)
     end)
@@ -285,17 +302,25 @@ function Ghost.placeCamera(opts)
     SetCamActive(cam, true)
     RenderScriptCams(true, false, 0, true, true)
 
-    lib.showTextUI(
-        '[WASD] mover   ·   [Mouse] olhar   ·   [Shift] rápido   ·   [Scroll] zoom (FOV)\n[Enter] confirmar   ·   [Backspace] cancelar',
-        { position = 'top-center' }
-    )
+    Rail.show({
+        title = locale('rail.camera_title'),
+        hint = locale('rail.camera_hint'),
+        keys = {
+            { { 'WASD' }, locale('rail.move') },
+            { { 'MOUSE' }, locale('rail.look') },
+            { { 'SHIFT' }, locale('rail.fast') },
+            { { 'SCROLL' }, locale('rail.zoom') },
+            { { 'E' }, locale('rail.confirm'), true },
+            { { 'BACKSPACE' }, locale('rail.cancel') },
+        },
+    })
 
     local result = promise.new()
     CreateThread(function()
         while true do
             -- Disable ONLY the controls we repurpose (not everything — DisableAll
             -- was swallowing the Enter/confirm input).
-            for _, c in ipairs({ 1, 2, 24, 25, 21, 30, 31, 32, 33, 34, 35, 241, 242 }) do
+            for _, c in ipairs({ 1, 2, 24, 25, 21, 30, 31, 32, 33, 34, 35, 200, 241, 242 }) do
                 DisableControlAction(0, c, true)
             end
 
@@ -322,10 +347,10 @@ function Ghost.placeCamera(opts)
             SetCamRot(cam, rx, ry, rz, 2)
             SetCamFov(cam, fov)
 
-            if IsControlJustPressed(0, 201) or IsControlJustPressed(0, 191) then -- Enter: confirm
+            if IsControlJustPressed(0, 38) or IsControlJustPressed(0, 201) or IsControlJustPressed(0, 191) then -- E or Enter: confirm
                 result:resolve({ x = px, y = py, z = pz, rx = rx, ry = ry, rz = rz, fov = fov })
                 break
-            elseif IsControlJustPressed(0, 194) or IsControlJustPressed(0, 202) then -- Backspace/Esc: cancel
+            elseif IsControlJustPressed(0, 194) or IsControlJustPressed(0, 202) or IsDisabledControlJustPressed(0, 200) then -- Backspace/Esc: cancel
                 result:resolve(nil)
                 break
             end
@@ -333,14 +358,10 @@ function Ghost.placeCamera(opts)
         end
         RenderScriptCams(false, false, 0, true, true)
         DestroyCam(cam, false)
-        lib.hideTextUI()
+        Rail.finish()
     end)
 
     return Citizen.Await(result)
 end
-
-AddEventHandler('onResourceStop', function(resource)
-    if resource == GetCurrentResourceName() then lib.hideTextUI() end
-end)
 
 return Ghost

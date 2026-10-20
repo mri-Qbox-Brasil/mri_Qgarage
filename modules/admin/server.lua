@@ -57,3 +57,18 @@ lib.addCommand('admingarage', {
 }, function(source)
     TriggerClientEvent("mri_Qgarage:client:garagelist", source)
 end)
+
+--- Online players for the garage owner picker in the panel
+lib.callback.register('mri_Qgarage:cb_server:onlinePlayers', function(source)
+    if not isGarageAdmin(source) then return {} end
+    local list = {}
+    for _, id in ipairs(GetPlayers()) do
+        local src = tonumber(id)
+        local citizenid = fw.getIdentifier(src)
+        if citizenid then
+            list[#list + 1] = { citizenid = citizenid, name = fw.getName(src), source = src }
+        end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end)

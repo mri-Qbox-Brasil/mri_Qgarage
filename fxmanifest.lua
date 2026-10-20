@@ -1,6 +1,6 @@
 fx_version 'cerulean'
 game 'gta5'
-version '2.3.1'
+version '2.4.0'
 author 'MRI Qbox Brasil'
 description 'Garage system with purchasable instanced interiors for Qbox (QBCore-compatible via qbx_core)'
 
@@ -12,6 +12,7 @@ shared_scripts {
     '@ox_lib/init.lua',
     '@qbx_core/modules/lib.lua',
     'config.lua',
+    'modules/settings/apply.lua',
     'modules/core/data.lua',
     'modules/core/utils.lua',
     'modules/bridge/houses/*.lua',
@@ -43,6 +44,8 @@ files {
     -- libs reusáveis (require) + ferramentas do criador (require, admin) + valet (require)
     'modules/lib/*.lua',
     'modules/admin/debugzone.lua',
+    'modules/admin/circlezone.lua',
+    'modules/admin/polyzone.lua',
     'modules/admin/spawnpoint.lua',
     'modules/admin/pedcreator.lua',
     'modules/interior/valet.lua',

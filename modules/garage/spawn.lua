@@ -26,7 +26,7 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
 
     local spawned
     local success, errorMsg = pcall(function()
-        local vehEntity, info
+        local vehEntity, info, fleetPlate
         if data.plate then
             vehEntity, info = utils.takeOutVehicle({
                 plate = data.plate,
@@ -37,7 +37,7 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
                 warp = walkIn or Config.SpawnInVehicle,
             })
         else
-            vehEntity = utils.createPlyVeh(data.model, data.coords, data.garage)
+            vehEntity, fleetPlate = utils.createPlyVeh(data.model, data.coords, data.garage, walkIn or Config.SpawnInVehicle)
         end
         if not vehEntity then return end
         spawned = vehEntity
@@ -46,9 +46,10 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
         if data.plate then
             utils.handVehicle(vehEntity, info)
         else
+            -- fleet car: the server already gave the key, announced again once the fleet plate lands
             SetVehicleOnGroundProperly(vehEntity)
             utils.setFuel(vehEntity, 100)
-            TriggerEvent("vehiclekeys:client:SetOwner", utils.getPlate(vehEntity))
+            utils.syncFleetKeys(vehEntity, fleetPlate)
         end
 
         if walkIn then return end
@@ -100,9 +101,12 @@ local function takeOutWalkIn(data, depot)
 
     local ped = cache.ped
     -- mri_Qcarkeys checks the key when the player sits: the key must be there before the swap.
-    -- A car stored with the key in the ignition brings it back inside (keysIn in the saved props)
-    local saved = vehCache:get(data.plate)
-    utils.giveKeys(data.plate, saved and saved.mods and saved.mods.keysIn == true, 1500)
+    -- A car stored with the key in the ignition brings it back inside (keysIn in the saved props);
+    -- a fleet car gets its key from the server before it is created
+    if data.plate then
+        local saved = vehCache:get(data.plate)
+        utils.giveKeys(data.plate, saved and saved.mods and saved.mods.keysIn == true, 1500)
+    end
 
     local stopWatch = Preview.watchSwap(data.plate)
     local veh = spawnvehicle({
@@ -129,12 +133,18 @@ end
 --- Take out or pay the impound: walk into the preview car, or place a ghost of it
 ---@param depot boolean
 local function takeOut(data, depot)
-    if not data or not data.plate then
+    -- a stored car comes by its plate, a fleet car of a job garage by its model; everything else is the same path
+    local fleet = type(data) == 'table' and data.fleet == true and type(data.model) == 'string'
+    if not data or (not fleet and not data.plate) then
         destroyPreview()
         return utils.notify(locale('garage.veh_data_invalid'), 'error')
     end
+    if fleet then data.plate = nil end
 
-    if Config.TakeoutMode == 'walk' and takeOutWalkIn(data, depot) then return end
+    local mode = Config.TakeoutMode
+    local fleetMode = Config.FleetTakeoutMode
+    if fleet and (fleetMode == 'walk' or fleetMode == 'ghost') then mode = fleetMode end
+    if mode == 'walk' and takeOutWalkIn(data, depot) then return end
     destroyPreview()
 
     local coords = pickTakeoutCoords(data.model, data.plate)

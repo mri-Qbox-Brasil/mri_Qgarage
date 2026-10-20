@@ -10,7 +10,7 @@
 
 local interiorData = Interiors -- defaults + runtime JSON overrides (modules/core/data.lua)
 
-local KEY <const> = (Config.Interior and Config.Interior.key) or 38 -- default: E
+local KEY <const> = 38 -- E, the interaction key of every MRI resource
 
 local state = {
     busy = false,

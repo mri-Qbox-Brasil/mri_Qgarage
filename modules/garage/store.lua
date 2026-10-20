@@ -52,7 +52,8 @@ end
 --- Store as a scene: the camera glides to the car, the player switches it off and steps out, walks
 --- off a few steps, locks it with the fob and the car dissolves before the server removes it
 ---@param finalize fun(): boolean
-local function storeScene(vehicle, finalize)
+---@param ejectPassengers fun()
+local function storeScene(vehicle, finalize, ejectPassengers)
     local ped = cache.ped
     local busy = true
     storing = true
@@ -68,6 +69,7 @@ local function storeScene(vehicle, finalize)
     local ok, err = pcall(function()
         -- front 3/4 on the driver side (positive yaw turns to the car's left): the player stays in the shot
         utils.createPreviewCam(vehicle, { yaw = STORE_YAW, glideIn = Scene.storeGlideIn or 1100 })
+        ejectPassengers()
 
         if GetVehiclePedIsIn(ped, false) == vehicle then
             SetVehicleEngineOn(vehicle, false, false, true)
@@ -154,6 +156,10 @@ local function storeVeh(data)
     -- The actual store: the server deletes the vehicle (works whoever owns it on the
     -- network) and persists the state. The valet calls this while the screen is faded
     -- out; the normal path calls it right after the player steps out.
+    local function ejectPassengers()
+        TriggerServerEvent('mri_Qgarage:server:ejectPassengers', netId, data.garage)
+    end
+
     local function finalizeStore()
         local stored, err = lib.callback.await('mri_Qgarage:cb_server:storeVehicle', false, netId, data.garage, vehicleData)
         if not stored then
@@ -174,11 +180,13 @@ local function storeVeh(data)
     local usedValet = false
     if gdata and Config.Interior and Config.Interior.enable and type(gdata.interaction) == 'table'
         and type(gdata.interiors) == 'table' and #gdata.interiors > 0 then
+        ejectPassengers()
         usedValet = Valet.store(vehicle, data.garage, finalizeStore)
     end
     if not usedValet and Scene.storeScene ~= false and not Config.DisableVehicleCamera then
-        storeScene(vehicle, finalizeStore)
+        storeScene(vehicle, finalizeStore, ejectPassengers)
     elseif not usedValet then
+        ejectPassengers()
         if cache.vehicle and cache.seat == -1 then
             TaskLeaveAnyVehicle(cache.ped, true, 0)
             Wait(1000)
@@ -187,5 +195,11 @@ local function storeVeh(data)
     end
 end
 Store.storeVeh = storeVeh
+
+--- Passenger side: the server asks this player to step out of a car being stored
+RegisterNetEvent('mri_Qgarage:client:leaveVehicle', function(netId)
+    local vehicle = NetworkDoesNetworkIdExist(netId) and NetToVeh(netId)
+    if vehicle and vehicle ~= 0 and cache.vehicle == vehicle then TaskLeaveVehicle(cache.ped, vehicle, 0) end
+end)
 
 return Store

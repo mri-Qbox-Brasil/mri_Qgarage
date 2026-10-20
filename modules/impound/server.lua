@@ -1,10 +1,9 @@
-if not Config.UsePoliceImpound then return end
-
 --- Server-side authorization: is this player allowed to operate the police
 --- impound? Mirrors Config.PoliceImpound.Target.groups (job -> minimum grade).
 --- The client target already hides the option, but the server must re-check:
 --- a cheater can fire these events/callbacks directly.
 function isImpoundOfficer(src)
+    if not Config.UsePoliceImpound then return false end
     local groups = Config.PoliceImpound and Config.PoliceImpound.Target and Config.PoliceImpound.Target.groups
     if not groups then return false end
     local p = fw.getPlayer(src)
@@ -80,6 +79,8 @@ lib.callback.register("mri_Qgarage:cb_server:policeImpound.impoundveh", function
         return false, locale('garage.impound_invalid')
     end
 
+    local parked = Entity(entity).state.mriParked
+    if parked then QG.parking.forget(parked) end
     exports.qbx_core:DeleteVehicle(entity)
 
     -- one row per plate: an old release left behind would show the car twice
@@ -90,6 +91,8 @@ lib.callback.register("mri_Qgarage:cb_server:policeImpound.impoundveh", function
         row.owner.name, fw.getName(source), os.date('%d/%m/%Y', releaseAt), fine, req.garage
     })
     Vehicles.updateVehicleStateImpound(row.plate, 2)
+    TriggerEvent('mri_Qgarage:server:vehicleImpounded', source, row.plate, fine, req.garage)
+    QG.log('impound', 'impounded', source, { { 'plate', row.plate }, { 'owner', row.owner.name }, { 'price', fine }, { 'garage', req.garage } })
     return true, locale('notify.success.confiscate_vehicle', row.owner.name, req.garage)
 end)
 
@@ -120,6 +123,7 @@ RegisterNetEvent('mri_Qgarage:server:policeImpound.sendBill', function(plate)
     local method = lib.callback.await('mri_Qgarage:cb_client:sendFine', owner.source, fine)
     if (method == 'cash' or method == 'bank') and fw.removeMoney(owner.source, method, fine) then
         MySQL.update.await('UPDATE police_impound SET paid = 1 WHERE plate = ?', { plate })
+        QG.log('economy', 'fine_paid', owner.source, { { 'plate', plate }, { 'price', fine } })
         utils.notify(owner.source, locale('garage.fine_paid_owner'), 'success')
         utils.notify(src, locale('garage.fine_paid_officer', fw.getName(owner.source), lib.math.groupdigits(fine, '.')), 'success')
     else

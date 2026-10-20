@@ -45,6 +45,7 @@ local glm = require "glm"
 local glm_polygon_contains = glm.polygon.contains
 local debugzone = require 'modules.admin.debugzone'
 local Ghost = require 'modules.lib.ghost'
+local Rail = require 'modules.lib.rail'
 local function deletePV(pos)
 
     if pos and type(pos) == 'number' then
@@ -115,12 +116,27 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
     local points = tovec3(zone.points)
     local polygon = glm.polygon.new(points)
 
-    local function showHelp() utils.drawtext('show', locale('garage.spawnpoint_help', vehType, vehicle)) end
-    showHelp()
+    local vc = {}
+    local function showHelp()
+        Rail.show({
+            title = locale('rail.spots_title'),
+            counter = locale('rail.spots_count', #vc, vehType, vehicle),
+            hint = locale('rail.spots_hint'),
+            keys = {
+                { { '←', '→' }, locale('rail.rotate') },
+                { { '↑', '↓' }, locale('rail.height') },
+                { { 'SCROLL' }, locale('rail.vehicle_type') },
+                { { 'SHIFT', 'SCROLL' }, locale('rail.model') },
+                { { 'E' }, locale('rail.add_spot'), true },
+                { { 'BACKSPACE' }, locale('rail.undo') },
+                { { 'ENTER' }, locale('rail.finish') },
+                { { 'ESC' }, locale('rail.cancel') },
+            },
+        })
+    end
     lib.requestModel(vehicle, 150000)
     curVehicle = createPV(vehicle, vec(1.0, 1.0, 1.0, 0))
 
-    local vc = {}
     local svp = {}
     local heading = 0.0
     local prefixZ = 0.0
@@ -137,6 +153,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
         end
     end
 
+    showHelp()
     local results = promise.new()
     CreateThread(function()
         busy = true
@@ -167,6 +184,9 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
             DisableControlAction(0, 21, true)
             DisableControlAction(0, 22, true)
             DisableControlAction(0, 194, true)
+            DisableControlAction(0, 38, true)  -- E
+            DisableControlAction(0, 177, true) -- backspace
+            DisableControlAction(0, 200, true) -- esc, so the pause menu stays shut
             
             if IsDisabledControlPressed(0, 174) then
                 heading = heading + 0.5
@@ -242,19 +262,19 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                 showHelp()
             end
             
-            if IsDisabledControlJustPressed(0, 194) then
+            if IsDisabledControlJustPressed(0, 194) or IsDisabledControlJustPressed(0, 177) then
                 if #vc > 0 then
                     local lastPos = #vc
                     deletePV(lastPos)
                     table.remove(svp, lastPos)
                     table.remove(vc, lastPos)
-                    utils.notify(locale('garage.spawnpoint_removed', lastPos))
+                    showHelp()
                 else
                     utils.notify(locale('garage.spawnpoint_none'), 'error', 8000)
                 end
             end
 
-            if IsDisabledControlJustPressed(0, 73) then
+            if IsDisabledControlJustPressed(0, 200) or IsDisabledControlJustPressed(0, 73) then
                 CancelPlacement()
                 results:resolve(false)
                 utils.notify(locale('garage.spawnpoint_cancelled'), 'error', 8000)
@@ -277,7 +297,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                 end
             end
 
-            if IsDisabledControlJustPressed(0, 22) then
+            if IsDisabledControlJustPressed(0, 38) or IsDisabledControlJustPressed(0, 22) then
                 if hit == 1 then
                     local closestVeh = closestPV(CurrentCoords.xyz)
 
@@ -295,7 +315,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                         svp[#vc] = vm
                         
                         vehCreated[#vehCreated+1] = pv
-                        utils.notify(locale('garage.spawnpoint_added', #vc), "success", 8000)
+                        showHelp()
                     else
                         utils.notify(locale('garage.spawnpoint_outside'), "error", 8000)
                     end
@@ -305,7 +325,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
             end
             Wait(1)
         end
-        utils.drawtext('hide')
+        Rail.finish()
     end)
 
     return Citizen.Await(results)
@@ -313,7 +333,6 @@ end
 
 AddEventHandler('onResourceStop', function(resource)
    if resource == GetCurrentResourceName() then
-    lib.hideTextUI()
     DeleteVehicle(curVehicle)
     for i=1, #vehCreated do
         local entity = vehCreated[i]

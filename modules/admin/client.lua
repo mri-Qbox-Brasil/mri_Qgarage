@@ -3,16 +3,40 @@
 --- data and the toast follow the server's answer, so the panel never shows an unsaved edit.
 local spawnPoint = require 'modules.admin.spawnpoint'
 local pedcreator = require 'modules.admin.pedcreator'
+local circleZone = require 'modules.admin.circlezone'
+local polyZone = require 'modules.admin.polyzone'
 local Ghost = require 'modules.lib.ghost'
 
---- Internal UI toast (React ToastProvider): ox_lib notifications may not render when the
---- panel runs embedded inside mri_Qadmin
+local PLUGIN_ID <const> = 'garage'
+
+--- The NUI call being answered, per coroutine: inside the mri_Qadmin iframe SendNUIMessage never
+--- arrives (it goes to this resource's own page), so its messages ride back in the answer
+local replies = {} ---@type table<thread, {events: table[], refresh: boolean?}>
+
+--- A message for the panel: in the answer of the call running now, else straight to the page
+local function emit(message)
+    local reply = replies[coroutine.running()]
+    if reply then
+        reply.events[#reply.events + 1] = message
+    else
+        SendNUIMessage(message)
+    end
+end
+
+--- Toast inside the panel (React ToastProvider)
 local function adminToast(message, type)
-    SendNUIMessage({ action = 'toast', type = type or 'success', message = message })
+    emit({ action = 'toast', type = type or 'success', message = message })
 end
 
 local function prettyKey(k)
     return (k:gsub('_', ' '):gsub('(%a)([%w]*)', function(a, b) return a:upper() .. b end))
+end
+
+--- Garage vehicle type of a shared vehicle, by its game type (a police bike is 'emergency' but a bike)
+local KIND_BY_TYPE <const> = { bike = 'motorcycle', boat = 'boat', submarine = 'boat', heli = 'helicopter', plane = 'planes' }
+local function vehicleKind(v)
+    if v.category == 'cycles' then return 'cycles' end
+    return KIND_BY_TYPE[v.type] or 'car'
 end
 
 local function buildAdminPayload()
@@ -28,6 +52,7 @@ local function buildAdminPayload()
         garages[#garages + 1] = {
             label = k,
             type = typeString,
+            types = type(v.type) == 'table' and v.type or { v.type or 'car' },
             impound = v.impound,
             shared = v.shared,
             hasJob = v.job ~= nil,
@@ -36,16 +61,21 @@ local function buildAdminPayload()
             gangDict = type(v.gang) == 'string' and { [v.gang] = 0 } or v.gang or {},
             hideJob = v.impound or v.gang and true or false,
             hideGang = v.impound or v.job and true or false,
-            vehicles = v.vehicles or {},
+            vehicles = utils.fleetOf(v.vehicles),
+            points = v.zones and v.zones.points or {},
             spawnPoints = v.spawnPoint or {},
             spawnPointVehicles = v.spawnPointVehicle or {},
             interiors = (type(v.interiors) == 'table' and v.interiors) or {},
             requireInterior = v.requireInterior or false,
             marker = v.marker or false,
+            blip = v.blip or false,
+            interaction = type(v.interaction) == 'table' and 'targetped' or v.interaction or 'keypressed',
+            npc = type(v.interaction) == 'table' and v.interaction.coords or false,
             hasEnterPoint = v.enterPoint ~= nil,
             hasExitPoint = v.exitPoint ~= nil,
             hasCameraPoint = v.cameraPoint ~= nil,
-            hasExitCameraPoint = v.exitCameraPoint ~= nil
+            hasExitCameraPoint = v.exitCameraPoint ~= nil,
+            owners = type(v.owners) == 'table' and v.owners or {}
         }
     end
     table.sort(garages, function(a, b) return a.label < b.label end)
@@ -68,12 +98,13 @@ local function buildAdminPayload()
 
     local groupsList = {}
     for _, g in ipairs(fw.getBaseGroups(false) or {}) do
-        groupsList[#groupsList + 1] = { value = g.value, label = g.label, grades = g.grades or {} }
+        groupsList[#groupsList + 1] = { value = g.value, label = g.label, kind = g.kind, grades = g.grades or {} }
     end
 
     local vehiclesList = {}
+    -- the spawn code goes in the label: the search finds it and two models with the same name stop looking duplicated
     for _, v in pairs(QBCore.Shared.Vehicles or {}) do
-        vehiclesList[#vehiclesList + 1] = { label = v.name, value = v.model }
+        vehiclesList[#vehiclesList + 1] = { label = ('%s · %s'):format(v.name or v.model, v.model), name = v.name or v.model, value = v.model, kind = vehicleKind(v) }
     end
     table.sort(vehiclesList, function(a, b) return a.label < b.label end)
 
@@ -96,31 +127,104 @@ local function listGarage()
     SendNUIMessage(payload)
 end
 
---- Push fresh data to the panel without touching focus or visibility (standalone and embedded)
+--- Fresh data for the panel: built once, when the call answers
 local function refreshAdminPanel()
+    local reply = replies[coroutine.running()]
+    if reply then
+        reply.refresh = true
+        return
+    end
     local payload = buildAdminPayload()
     payload.action = 'refreshAdmin'
     SendNUIMessage(payload)
 end
 
---- World tools need the game: hide the panel, run the tool, bring the panel back
+--- Is this call coming from the mri_Qadmin tab
+local function fromAdmin(data)
+    return type(data) == 'table' and data.embedded == true and GetResourceState('mri_Qadmin') == 'started'
+end
+
+--- Hide the panel: the mri_Qadmin tab closes through its export, the standalone page through its own message
+local function closePanel(data)
+    if fromAdmin(data) then
+        pcall(function() exports.mri_Qadmin:ClosePlugin() end)
+    else
+        SetNuiFocus(false, false)
+        SendNUIMessage({ action = 'closeUI' })
+    end
+end
+
+--- World tools need the game: hide the panel, run the tool, bring the panel back on the same tab.
+--- Runs inside the NUI call, so it answers only when the admin is done and with the fresh data
+---@param data table the NUI request (carries embedded)
 ---@param fn fun()
-local function inWorld(fn)
-    SetNuiFocus(false, false)
-    SendNUIMessage({ action = 'closeUI' })
+local function inWorld(data, fn)
+    closePanel(data)
+    -- the tool loops on its own thread: inside the NUI call a Wait(0) loop does not run every frame and misses key presses
+    local reply = replies[coroutine.running()]
+    local done = promise.new()
     CreateThread(function()
+        local co = coroutine.running()
+        replies[co] = reply
         local ok, err = pcall(fn)
+        replies[co] = nil
         if not ok then lib.print.error(err) end
+        done:resolve(true)
+    end)
+    Citizen.Await(done)
+    refreshAdminPanel()
+    if fromAdmin(data) then
+        pcall(function() exports.mri_Qadmin:OpenPlugin(PLUGIN_ID) end)
+    else
         listGarage()
+    end
+end
+
+--- Vectors as plain tables: the JSON answer of a NUI callback does not keep vector3/vector4
+local function plain(v)
+    local t = type(v)
+    if t == 'vector4' then return { x = v.x, y = v.y, z = v.z, w = v.w } end
+    if t == 'vector3' then return { x = v.x, y = v.y, z = v.z } end
+    if t == 'vector2' then return { x = v.x, y = v.y } end
+    if t ~= 'table' then return v end
+    local out = {}
+    for k, item in pairs(v) do out[k] = plain(item) end
+    return out
+end
+
+--- NUI callback whose toasts, fresh data and other messages go back in the answer
+---@param name string
+---@param fn fun(data: table): any
+local function panelCallback(name, fn)
+    RegisterNUICallback(name, function(data, cb)
+        local co = coroutine.running()
+        local reply = { events = {} }
+        replies[co] = reply
+        local ok, result = pcall(fn, type(data) == 'table' and data or {})
+        replies[co] = nil
+        if not ok then lib.print.error(result) end
+        local answer = type(result) == 'table' and result or { value = result }
+        if reply.refresh then
+            local payload = buildAdminPayload()
+            payload.action = 'refreshAdmin'
+            reply.events[#reply.events + 1] = payload
+        end
+        answer._events = reply.events
+        cb(plain(answer))
     end)
 end
 
---- Save a whole garage through the server and tell the panel how it went
+--- Save a whole garage through the server; without okMsg a success stays silent (the field already shows it)
+---@param okMsg string?
 ---@param opts {create: boolean?, oldLabel: string?}?
 ---@return boolean
 local function saveGarage(label, data, okMsg, opts)
     local ok, err = QG.zones.save(label, data, opts)
-    adminToast(ok and okMsg or err or locale('garage.garage_save_failed'), ok and 'success' or 'error')
+    if not ok then
+        adminToast(err or locale('garage.garage_save_failed'), 'error')
+    elseif okMsg then
+        adminToast(okMsg, 'success')
+    end
     return ok
 end
 
@@ -171,37 +275,11 @@ local function teleportToLocation(coords)
 end
 
 --- Draw a zone in the world; nil when the admin cancels
----@return OxZone?
-local function drawZone()
-    local p = promise.new()
-    -- The drawer lives in mri_Qbox so every MRI resource draws zones the same way; 4 m tall from 1 m under the floor keeps the old feet-height centre.
-    local ok, started = pcall(function()
-        return exports.mri_Qbox:DrawZone({ thickness = 4.0, below = 1.0, title = locale('createzone.title') }, function(z) p:resolve(z or false) end)
-    end)
-    if not ok or not started then
-        utils.notify(locale('createzone.unavailable'), 'error')
-        return nil
-    end
-    local z = Citizen.Await(p)
-    if not z then return nil end
-    local points = {}
-    for i, pt in ipairs(z.points) do points[i] = vec3(pt.x, pt.y, pt.z) end
-    return { points = points, thickness = z.thickness }
-end
-
---- Job / gang access: {name = minGrade}; an old single-name rule becomes {name = 0}
-local function setAccess(g, field, action, payload)
-    local rule = g[field]
-    if type(rule) == 'string' then rule = { [rule] = 0 } end
-    rule = rule or {}
-    if action == 'add' then
-        for _, e in ipairs(type(payload.entries) == 'table' and payload.entries or {}) do
-            if type(e.name) == 'string' and e.name ~= '' then rule[e.name] = math.max(math.floor(tonumber(e.grade) or 0), 0) end
-        end
-    elseif action == 'delete' and type(payload.name) == 'string' then
-        rule[payload.name] = nil
-    end
-    g[field] = next(rule) and rule or nil
+---@param shape 'polygon'|'circle'?
+---@return {points: vector3[], thickness: number}?
+local function drawZone(shape)
+    if shape == 'circle' then return circleZone() end
+    return polyZone(4.0)
 end
 
 local POINT_FIELDS <const> = {
@@ -213,10 +291,10 @@ local POINT_FIELDS <const> = {
 local worldActions = {}
 
 function worldActions.captureCoords(k, form)
-    local createdZones = drawZone()
+    local createdZones = drawZone(form.zoneShape)
     if not createdZones then return end
     local sp = form.slots and spawnPoint.create(createdZones, false, nil, form.type) or nil
-    SendNUIMessage({
+    emit({
         action = "coordsCaptured",
         coords = ("%.2f, %.2f, %.2f"):format(createdZones.points[1].x, createdZones.points[1].y, createdZones.points[1].z),
         zones = createdZones,
@@ -225,10 +303,24 @@ function worldActions.captureCoords(k, form)
     })
 end
 
-function worldActions.changeLocation(k)
-    local createdZones = drawZone()
+function worldActions.changeLocation(k, payload)
+    local createdZones = drawZone(type(payload) == 'table' and payload.shape or nil)
     if not createdZones then return end
     editGarage(k, function(g) g.zones = createdZones end, locale("notify.admin.success_changelocation"))
+end
+
+--- Open by an NPC: the NPC is placed in the zone, and it hands the car out at a spot (one is required)
+function worldActions.setNpc(k)
+    local g = GarageZone[k]
+    local npc = pedcreator.start(g.zones)
+    if not npc then return end
+    local sp = (type(g.spawnPoint) == 'table' and #g.spawnPoint > 0) and { c = g.spawnPoint, v = g.spawnPointVehicle or {} }
+        or spawnPoint.create(g.zones, true, nil, g.type)
+    if not sp then return adminToast(locale('garage.creation_cancelled'), 'error') end
+    editGarage(k, function(gz)
+        gz.interaction = npc
+        gz.spawnPoint, gz.spawnPointVehicle = sp.c, sp.v
+    end)
 end
 
 function worldActions.teleport(k)
@@ -263,29 +355,57 @@ end
 
 function panelActions.saveBlip(k, data)
     editGarage(k, function(g)
-        g.blip = { type = tonumber(data.type) or 357, color = tonumber(data.color) or 3, label = data.label }
-    end, locale("notify.admin.success_editblip"))
+        local label = type(data.label) == 'string' and utils.string.trim(data.label) or ''
+        g.blip = { type = tonumber(data.type) or 357, color = tonumber(data.color) or 3, label = label ~= '' and label or k }
+    end)
 end
 
 function panelActions.removeBlip(k)
-    editGarage(k, function(g) g.blip = nil end, locale("notify.admin.success_deletedBlip"))
+    editGarage(k, function(g) g.blip = nil end)
 end
 
 function panelActions.changeLabel(k, data)
     local newLabel = type(data.newLabel) == 'string' and utils.string.trim(data.newLabel) or ''
-    if newLabel == '' then return adminToast(locale('garage.garage_name_invalid'), "error") end
-    if newLabel == k then return end
-    saveGarage(newLabel, lib.table.deepclone(GarageZone[k]), locale("notify.admin.success_changelabel", newLabel), { oldLabel = k })
+    if newLabel == '' then
+        adminToast(locale('garage.garage_name_invalid'), "error")
+        return false
+    end
+    if newLabel == k then return false end
+    return saveGarage(newLabel, lib.table.deepclone(GarageZone[k]), locale("notify.admin.success_changelabel", newLabel), { oldLabel = k })
+end
+
+--- Vehicle kinds the garage holds, at least one
+function panelActions.setTypes(k, data)
+    local types = {}
+    for _, t in ipairs(type(data.types) == 'table' and data.types or {}) do
+        if type(t) == 'string' and t ~= '' then types[#types + 1] = t end
+    end
+    if #types == 0 then return false end
+    return editGarage(k, function(g) g.type = types end)
+end
+
+--- Impound and shared switches, the same ones the new garage form has
+function panelActions.setFlags(k, data)
+    return editGarage(k, function(g)
+        if data.impound ~= nil then g.impound = data.impound == true end
+        if data.shared ~= nil then g.shared = data.shared == true end
+    end)
+end
+
+--- Radial or E key; the NPC goes through worldActions.setNpc
+function panelActions.setInteraction(k, data)
+    if data.kind ~= 'radial' and data.kind ~= 'keypressed' then return false end
+    return editGarage(k, function(g) g.interaction = data.kind end)
 end
 
 function panelActions.setInterior(k, data)
     editGarage(k, function(g)
         g.interiors = type(data.interiors) == 'table' and next(data.interiors) and data.interiors or nil
-    end, locale('garage.interiors_updated'))
+    end)
 end
 
 function panelActions.setRequireInterior(k, data)
-    editGarage(k, function(g) g.requireInterior = data.value == true or nil end, locale('garage.interiors_updated'))
+    editGarage(k, function(g) g.requireInterior = data.value == true or nil end)
 end
 
 function panelActions.setMarker(k, m)
@@ -296,87 +416,104 @@ function panelActions.setMarker(k, m)
         else
             g.marker = nil
         end
-    end, locale('garage.marker_saved'))
+    end)
 end
 
---- Who got or lost access, for the toast
-local function accessNames(data)
-    if data.name then return data.name end
-    local names = {}
-    for _, e in ipairs(type(data.entries) == 'table' and data.entries or {}) do names[#names + 1] = e.name end
-    return table.concat(names, ', ')
+--- {name = grade} with whole grades, nil when empty
+local function cleanAccess(map)
+    local out = {}
+    for name, grade in pairs(type(map) == 'table' and map or {}) do
+        if type(name) == 'string' and name ~= '' then out[name] = math.max(math.floor(tonumber(grade) or 0), 0) end
+    end
+    return next(out) and out or nil
 end
 
-function panelActions.jobOptions(k, data)
-    editGarage(k, function(g) setAccess(g, 'job', data.jobAction, data) end,
-        locale(data.jobAction == 'add' and 'notify.admin.success_added_access' or 'notify.admin.success_deleted_access', accessNames(data)))
-end
-
-function panelActions.gangOptions(k, data)
-    editGarage(k, function(g) setAccess(g, 'gang', data.gangAction, data) end,
-        locale(data.gangAction == 'add' and 'notify.admin.success_added_access' or 'notify.admin.success_deleted_access', accessNames(data)))
+--- Jobs and gangs picked in one list, saved in the job and gang maps the garage always had
+function panelActions.setAccess(k, data)
+    editGarage(k, function(g)
+        g.job = cleanAccess(data.jobs)
+        g.gang = cleanAccess(data.gangs)
+    end)
 end
 
 function panelActions.setSpawnPoints(k, data)
-    editGarage(k, function(g)
-        g.spawnPoint = type(data.spawnPoints) == 'table' and data.spawnPoints or {}
+    local spots = type(data.spawnPoints) == 'table' and data.spawnPoints or {}
+    -- the NPC hands the car out at a spot: an NPC garage keeps at least one
+    if #spots == 0 and type(GarageZone[k] and GarageZone[k].interaction) == 'table' then
+        adminToast(locale('garage.spawnpoint_required'), 'error')
+        return false
+    end
+    return editGarage(k, function(g)
+        g.spawnPoint = spots
         g.spawnPointVehicle = type(data.vehicleSpawns) == 'table' and data.vehicleSpawns or {}
-    end, locale('garage.spawns_updated'))
+    end)
+end
+
+--- Garage for chosen players: {citizenid = name}, empty means everyone
+function panelActions.setOwner(k, data)
+    if type(data.citizenid) ~= 'string' or data.citizenid == '' then return end
+    editGarage(k, function(g)
+        local owners = type(g.owners) == 'table' and g.owners or {}
+        owners[data.citizenid] = data.ownerAction == 'add' and tostring(data.name or data.citizenid) or nil
+        g.owners = next(owners) and owners or nil
+    end)
 end
 
 function panelActions.setVehicles(k, data)
     editGarage(k, function(g)
-        g.vehicles = type(data.vehicles) == 'table' and next(data.vehicles) and data.vehicles or nil
-    end, locale('garage.veh_list_updated'))
+        local fleet = utils.fleetOf(data.vehicles)
+        g.vehicles = next(fleet) and fleet or nil
+    end)
 end
 
-RegisterNUICallback('actionGarage', function(data, cb)
+panelCallback('actionGarage', function(data)
     local action, k = data.action, data.garageLabel
     local payload = type(data.data) == 'table' and data.data or {}
 
     if action == 'captureCoords' then
-        inWorld(function() worldActions.captureCoords(k, payload) end)
-        return cb(1)
+        inWorld(data, function() worldActions.captureCoords(k, payload) end)
+        return 1
     end
 
     if not GarageZone[k] then
         adminToast(locale('garage.garage_not_found'), 'error')
-        return cb(0)
+        return 0
     end
 
     if action == 'setGaragePoint' then
         local field = POINT_FIELDS[payload.which]
-        if not field then return cb(0) end
+        if not field then return 0 end
         if payload.which:sub(1, 5) == 'clear' then
-            editGarage(k, function(g) g[field] = nil end, locale('garage.point_set'))
+            editGarage(k, function(g) g[field] = nil end)
             refreshAdminPanel()
         else
-            inWorld(function() worldActions.setGaragePoint(k, payload) end)
+            inWorld(data, function() worldActions.setGaragePoint(k, payload) end)
         end
-        return cb(1)
+        return 1
     end
 
     if worldActions[action] then
-        inWorld(function() worldActions[action](k, payload) end)
-        return cb(1)
+        inWorld(data, function() worldActions[action](k, payload) end)
+        return 1
     end
 
-    if panelActions[action] then panelActions[action](k, payload) end
+    local ok = true
+    if panelActions[action] then ok = panelActions[action](k, payload) ~= false end
     refreshAdminPanel()
-    cb(1)
+    return { ok = ok }
 end)
 
---- New garage from the "Nova garagem" form. Answers { ok } when it was saved here, or { pending }
---- when it needs the world first (zone, NPC or slots), where the panel comes back once done
-RegisterNUICallback('createGarage', function(form, cb)
-    local label = type(form) == 'table' and type(form.label) == 'string' and utils.string.trim(form.label) or ''
+--- New garage from the "Nova garagem" form. When it needs the world first (zone, NPC or slots)
+--- the answer waits until the admin is done there; { ok } says whether it was saved
+panelCallback('createGarage', function(form)
+    local label = type(form.label) == 'string' and utils.string.trim(form.label) or ''
     if label == '' then
         adminToast(locale('garage.inform_name'), 'error')
-        return cb({ ok = false })
+        return { ok = false }
     end
     if GarageZone[label] then
         adminToast(locale('garage.garage_exists'), 'error')
-        return cb({ ok = false })
+        return { ok = false }
     end
 
     local vehTypes = type(form.type) == 'table' and form.type or { 'car' }
@@ -401,12 +538,12 @@ RegisterNUICallback('createGarage', function(form, cb)
         local sp = hasSlots and { c = form.spawnPoints, v = form.spawnPointVehicles } or nil
         local ok = saveGarage(label, build(form.zones, sp, form.openType), locale("notify.admin.success_create", label:upper()), { create = true })
         refreshAdminPanel()
-        return cb({ ok = ok })
+        return { ok = ok }
     end
 
-    cb({ ok = true, pending = true })
-    inWorld(function()
-        local createdZones = form.zones or drawZone()
+    local saved = false
+    inWorld(form, function()
+        local createdZones = form.zones or drawZone(form.zoneShape)
         if not createdZones then return end
 
         local sp = hasSlots and { c = form.spawnPoints, v = form.spawnPointVehicles } or nil
@@ -423,27 +560,25 @@ RegisterNUICallback('createGarage', function(form, cb)
             if not sp then return adminToast(locale('garage.creation_cancelled'), 'error') end
         end
 
-        saveGarage(label, build(createdZones, sp, interaction), locale("notify.admin.success_create", label:upper()), { create = true })
+        saved = saveGarage(label, build(createdZones, sp, interaction), locale("notify.admin.success_create", label:upper()), { create = true })
     end)
+    return { ok = saved }
 end)
 
 -- Spawn points
-RegisterNUICallback('selectSpawnPoint', function(data, cb)
-    cb({})
-    local v = data and GarageZone[data.garage]
+panelCallback('selectSpawnPoint', function(data)
+    local v = GarageZone[data.garage]
     local point = v and v.spawnPoint and v.spawnPoint[tonumber(data.index)]
     if not point then return end
-    SetNuiFocus(false, false)
-    SendNUIMessage({ action = "closeUI" })
+    closePanel(data)
     CreateThread(function() teleportToLocation(point) end)
 end)
 
-RegisterNUICallback('editSpawnPoint', function(data, cb)
-    cb({})
-    local k = data and data.garage
+panelCallback('editSpawnPoint', function(data)
+    local k = data.garage
     local v = k and GarageZone[k]
     if not v then return end
-    inWorld(function()
+    inWorld(data, function()
         local pr = spawnPoint.create(v.zones, true, { c = v.spawnPoint or {}, v = v.spawnPointVehicle or {} }, v.type)
         if pr then
             editGarage(k, function(g)
@@ -456,19 +591,89 @@ end)
 
 --- Embedded mode (mri_Qadmin iframe): no Lua open push there, the panel pulls the data
 RegisterNUICallback('adminGetPanelData', function(_, cb)
-    cb(buildAdminPayload())
+    cb(plain(buildAdminPayload()))
+end)
+
+--- Online players for the owner picker
+RegisterNUICallback('adminOnlinePlayers', function(_, cb)
+    cb(lib.callback.await('mri_Qgarage:cb_server:onlinePlayers', false) or {})
+end)
+
+--- Server options (Ajustes tab)
+RegisterNUICallback('adminGetSettings', function(_, cb)
+    cb(lib.callback.await('mri_Qgarage:cb_server:getSettings', false) or {})
+end)
+
+panelCallback('adminSaveSettings', function(data)
+    if type(data.section) ~= 'string' then return { ok = false } end
+    local ok, err = lib.callback.await('mri_Qgarage:cb_server:saveSettings', false, data.section, data.values)
+    if not ok then adminToast(err or locale('garage.garage_save_failed'), 'error') end
+    -- the Interiores tab shows whether interiors are open
+    if ok and data.section == 'interior' then refreshAdminPanel() end
+    return { ok = ok == true }
+end)
+
+--- Change one settings section from a world tool, then tell the panel to reload
+---@param edit fun(values: table): boolean? return false to skip saving
+local function editSettings(section, edit, okMsg)
+    local settings = lib.callback.await('mri_Qgarage:cb_server:getSettings', false)
+    if not settings or not settings[section] then return end
+    local values = settings[section]
+    if edit(values) == false then return end
+    local ok, err = lib.callback.await('mri_Qgarage:cb_server:saveSettings', false, section, values)
+    adminToast(ok and okMsg or err or locale('garage.garage_save_failed'), ok and 'success' or 'error')
+    emit({ action = 'settingsChanged' })
+end
+
+--- No-parking zone drawn in the world, added to the parking settings
+panelCallback('adminDrawNoParking', function(data)
+    inWorld(data, function()
+        local zone = drawZone(data.shape)
+        if not zone then return end
+        editSettings('parking', function(s)
+            s.zones[#s.zones + 1] = { label = locale('parking.zone_label', #s.zones + 1), points = zone.points }
+        end, locale('parking.zone_saved'))
+    end)
+end)
+
+--- Police impound lot: a new one, or the area of an existing one drawn again
+panelCallback('adminDrawImpoundLot', function(data)
+    inWorld(data, function()
+        local zone = drawZone(data.shape)
+        if not zone then return end
+        editSettings('policeImpound', function(s)
+            local index = tonumber(data.index)
+            if index and s.lots[index] then
+                s.lots[index].points, s.lots[index].thickness = zone.points, zone.thickness
+            else
+                s.lots[#s.lots + 1] = {
+                    label = locale('impound_lot.default_label', #s.lots + 1),
+                    points = zone.points,
+                    thickness = zone.thickness,
+                    blip = { enabled = true, sprite = 473, color = 40 },
+                }
+            end
+        end, locale('impound_lot.saved'))
+    end)
+end)
+
+--- Go to a lot marked in the settings
+panelCallback('adminGoTo', function(data)
+    if not tonumber(data.x) or not tonumber(data.y) or not tonumber(data.z) then return end
+    closePanel(data)
+    CreateThread(function() teleportToLocation(vec3(data.x + 0.0, data.y + 0.0, data.z + 0.0)) end)
+end)
+
+panelCallback('adminTestLogs', function()
+    if lib.callback.await('mri_Qgarage:cb_server:testLogs', false) then adminToast(locale('logs.test_sent'), 'success') end
 end)
 
 --- Interiors
 
 --- Admin: test an interior in-game, the panel closes and the player walks into it
-RegisterNUICallback('testInterior', function(data, cb)
-    SetNuiFocus(false, false)
-    SendNUIMessage({ action = "closeUI" })
-    if data and data.interior then
-        QG.interior.preview(data.interior)
-    end
-    cb(1)
+panelCallback('testInterior', function(data)
+    closePanel(data)
+    if data.interior then QG.interior.preview(data.interior) end
 end)
 
 --- Admin: current position, for "use my position" on interior coords
@@ -483,20 +688,23 @@ RegisterNUICallback('adminGetMyCoords', function(_, cb)
 end)
 
 --- The server applies and syncs interior edits to everyone (this client included)
-RegisterNUICallback('saveInterior', function(data, cb)
-    cb(1)
-    if type(data) ~= 'table' or not data.key then return end
+panelCallback('saveInterior', function(data)
+    if not data.key then return end
     local ok, err = lib.callback.await('mri_Qgarage:cb_server:saveInterior', false, data)
     adminToast(ok and locale('garage.interior_saved') or err or locale('garage.garage_save_failed'), ok and 'success' or 'error')
     refreshAdminPanel()
 end)
 
-RegisterNUICallback('deleteInterior', function(data, cb)
-    cb(1)
-    if type(data) ~= 'table' or not data.key then return end
+panelCallback('deleteInterior', function(data)
+    if not data.key then return end
     local ok, err = lib.callback.await('mri_Qgarage:cb_server:deleteInterior', false, data.key)
     adminToast(ok and locale('garage.interior_removed') or err or locale('garage.garage_save_failed'), ok and 'success' or 'error')
     refreshAdminPanel()
 end)
 
 RegisterNetEvent("mri_Qgarage:client:garagelist", listGarage)
+
+-- the Interiores tab shows whether interiors are open, which now changes in Ajustes
+AddEventHandler('mri_Qgarage:client:settingsApplied', function()
+    SendNUIMessage({ action = 'refreshAdmin', interiorsEnabled = Config.Interior.enable == true })
+end)

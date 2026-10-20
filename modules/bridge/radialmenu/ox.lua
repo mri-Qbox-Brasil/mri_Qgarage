@@ -16,6 +16,8 @@ function radFunc.create(data)
                     QG.garage.store(data.args)
                 elseif data.id == "open_garage_pi" then
                     QG.impound.open(data.args)
+                elseif data.id == "park_vehicle" then
+                    QG.parking.park()
                 end
             end
         },

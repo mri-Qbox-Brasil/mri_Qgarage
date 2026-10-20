@@ -291,18 +291,39 @@ function utils.handVehicle(veh, info)
     utils.giveKeys(info.plate or GetVehicleNumberPlateText(veh), info.keysIn == true)
 end
 
---- Spawn a plateless vehicle (service garage list) through the server
+--- Spawn a fleet car of a job garage through the server
 ---@param model string
 ---@param coords vector4
----@param garage string? service garage that lists the model
+---@param garage string? job garage whose fleet has the model
+---@param walkIn boolean? scene take out: the server puts the player in
 ---@return number? vehicle
-function utils.createPlyVeh ( model, coords, garage )
-    local netId, err = lib.callback.await('mri_Qgarage:server:spawnVehicle', false, model, coords, garage)
+---@return string? plate the fleet plate the car gets a moment after it spawns
+function utils.createPlyVeh ( model, coords, garage, walkIn )
+    local netId, plateOrErr = lib.callback.await('mri_Qgarage:server:spawnVehicle', false, model, coords, garage, walkIn == true)
     if not netId then
-        utils.notify(err or locale('garage.spawn_failed'), 'error')
+        utils.notify(plateOrErr or locale('garage.spawn_failed'), 'error')
         return
     end
-    return waitForNetVehicle(netId)
+    return waitForNetVehicle(netId), plateOrErr
+end
+
+--- Fleet car keys: mri_Qcarkeys checks the key against the plate the moment the player sits, and the
+--- fleet plate lands a moment after the car spawns; once it does, the key is announced again
+---@param veh number
+---@param plate string?
+function utils.syncFleetKeys(veh, plate)
+    if not plate then return end
+    CreateThread(function()
+        local want = utils.string.trim(plate)
+        local deadline = GetGameTimer() + 5000
+        while DoesEntityExist(veh) and utils.getPlate(veh) ~= want and GetGameTimer() < deadline do Wait(50) end
+        if GetResourceState('mri_Qcarkeys') == 'started' then
+            -- its own temp key event: inside that car it re-checks the key and starts the engine
+            TriggerEvent('mm_carkeys:client:addtempkeys', want)
+        else
+            TriggerEvent('vehiclekeys:client:SetOwner', want)
+        end
+    end)
 end
 
 --- Spawn a LOCAL preview/display vehicle (visual-only, for this client). Never
@@ -367,4 +388,30 @@ if server then
             duration = duration or 5000
         })
     end
+end
+
+--- Grade a fleet car is checked against: the player's grade in a job the garage lists, 0 when access came another way
+---@param jobRule string|table<string, integer>? the garage job rule
+---@param job {name: string, grade: integer|{level: integer}}?
+---@return integer
+function utils.fleetGrade(jobRule, job)
+    if not job then return 0 end
+    local listed = type(jobRule) == 'table' and jobRule[job.name] ~= nil or jobRule == job.name
+    if not listed then return 0 end
+    return (type(job.grade) == 'table' and job.grade.level or job.grade) or 0
+end
+
+--- Fleet of a job garage as {model, grade, plate}; garages saved before the fleet list plain model names
+---@param list table?
+---@return {model: string, grade: integer, plate: string}[]
+function utils.fleetOf(list)
+    local out = {}
+    for _, v in ipairs(type(list) == 'table' and list or {}) do
+        if type(v) == 'string' then v = { model = v } end
+        if type(v) == 'table' and type(v.model) == 'string' and v.model ~= '' then
+            local plate = type(v.plate) == 'string' and (v.plate:upper():gsub('[^%w]', '')) or ''
+            out[#out + 1] = { model = v.model, grade = math.max(math.tointeger(tonumber(v.grade)) or 0, 0), plate = plate:sub(1, 4) }
+        end
+    end
+    return out
 end

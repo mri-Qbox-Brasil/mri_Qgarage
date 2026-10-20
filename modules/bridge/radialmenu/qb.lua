@@ -39,6 +39,10 @@ AddEventHandler("mri_Qgarage:radial:store", function (self)
     QG.garage.store(self.garage)
 end)
 
+AddEventHandler('mri_Qgarage:radial:park', function()
+    QG.parking.park()
+end)
+
 AddEventHandler('mri_Qgarage:radial:open_policeimpound', function(self)
     if not cache.vehicle then
         QG.impound.open(self.garage)

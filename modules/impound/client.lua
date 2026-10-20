@@ -1,5 +1,3 @@
-if not Config.UsePoliceImpound then return end
-
 local VehicleShow = nil
 local Deformation = require 'modules.lib.deformation'
 
@@ -177,52 +175,6 @@ local function impoundVehicle (vehicle)
     utils.notify(msg or locale('notify.error.not_veh_exist'), ok and 'success' or 'error')
 end
 
-local function setUpTarget ( )
-    local bones = {
-        'door_dside_f',
-        'seat_dside_f',
-        'door_pside_f',
-        'seat_pside_f',
-        'door_dside_r',
-        'seat_dside_r',
-        'door_pside_r',
-        'seat_pside_r',
-        'bonnet',
-        'boot'
-    }
-
-    local TargetData = Config.PoliceImpound.Target
-    local TargetLable = locale('target.confiscate_veh')
-
-    if Config.Target == "ox" then
-        exports.ox_target:addGlobalVehicle({
-            {
-                label = TargetLable,
-                icon = 'fas fa-car',
-                groups = TargetData.groups,
-                onSelect = function (data)
-                    impoundVehicle(data.entity)
-                end,
-                distance = 2.5
-            }
-        })
-    elseif Config.Target == "qb" then
-        exports['qb-target']:AddTargetBone(bones, {
-            options = {
-                [TargetLable] = {
-                    icon = 'fas fa-car',
-                    label = TargetLable,
-                    action = function(veh)
-                        impoundVehicle(veh)
-                    end,
-                    job = TargetData.groups,
-                    distance = 1.5
-                }
-            }
-        })
-    end
-end
-
 --- The owner picks how to pay the fine; the server charges it
 lib.callback.register("mri_Qgarage:cb_client:sendFine", function ( fine )
     local alert = lib.alertDialog({
@@ -247,14 +199,14 @@ lib.callback.register("mri_Qgarage:cb_client:sendFine", function ( fine )
             {
                 title = locale('context.insurance.pay_methode_cash_title'):upper(),
                 icon = 'dollar-sign',
-                iconAnimation = Config.IconAnimation,
+                iconAnimation = 'fade',
                 description = locale('context.insurance.pay_methode_cash_desc'),
                 onSelect = pick('cash')
             },
             {
                 title = locale('context.insurance.pay_methode_bank_title'):upper(),
                 icon = 'fab fa-cc-mastercard',
-                iconAnimation = Config.IconAnimation,
+                iconAnimation = 'fade',
                 description = locale('context.insurance.pay_methode_bank_desc'),
                 onSelect = pick('bank')
             }
@@ -263,50 +215,102 @@ lib.callback.register("mri_Qgarage:cb_client:sendFine", function ( fine )
     return Citizen.Await(method)
 end)
 
-CreateThread(function()
-    local Location = Config.PoliceImpound.location
-    local Target = Config.PoliceImpound.Target
-    if not next(Location) then return end
+local BONES <const> = { 'door_dside_f', 'seat_dside_f', 'door_pside_f', 'seat_pside_f', 'door_dside_r', 'seat_dside_r', 'door_pside_r', 'seat_pside_r', 'bonnet', 'boot' }
+local TARGET_NAME <const> = 'mri_Qgarage:impound'
 
-    setUpTarget()
+local built = { blips = {}, zones = {}, target = false }
 
-    for _, v in pairs(Location) do
+local function clearImpound()
+    for _, blip in ipairs(built.blips) do RemoveBlip(blip) end
+    for _, zone in ipairs(built.zones) do zone:remove() end
+    if built.target then
+        if Config.Target == 'ox' then
+            exports.ox_target:removeGlobalVehicle(TARGET_NAME)
+        else
+            exports['qb-target']:RemoveTargetBone(BONES, locale('target.confiscate_veh'))
+        end
+    end
+    built = { blips = {}, zones = {}, target = false }
+    utils.drawtext('hide')
+    radFunc.remove('open_garage_pi')
+end
+
+local function setUpTarget(groups)
+    local label = locale('target.confiscate_veh')
+    if Config.Target == 'ox' then
+        exports.ox_target:addGlobalVehicle({
+            {
+                name = TARGET_NAME,
+                label = label,
+                icon = 'fas fa-car',
+                groups = groups,
+                onSelect = function(data) impoundVehicle(data.entity) end,
+                distance = 2.5
+            }
+        })
+    else
+        exports['qb-target']:AddTargetBone(BONES, {
+            options = {
+                [label] = {
+                    icon = 'fas fa-car',
+                    label = label,
+                    action = function(veh) impoundVehicle(veh) end,
+                    job = groups,
+                    distance = 1.5
+                }
+            }
+        })
+    end
+    built.target = true
+end
+
+--- Blips, lot zones and the vehicle target, rebuilt whenever the panel changes them
+local function buildImpound()
+    clearImpound()
+    local cfg = Config.PoliceImpound
+    if not Config.UsePoliceImpound or not cfg or not next(cfg.location) then return end
+
+    setUpTarget(cfg.Target.groups)
+
+    for _, v in ipairs(cfg.location) do
         if v.blip and v.blip.enable then
             local coords = v.zones.points[1]
-            local piBlip = AddBlipForCoord(coords.x, coords.y, coords.z)
-            SetBlipSprite(piBlip, v.blip.sprite or 473)
-            SetBlipScale(piBlip, 0.7)
-            SetBlipColour(piBlip, v.blip.colour or 40)
-            SetBlipDisplay(piBlip, 4)
-            SetBlipAsShortRange(piBlip, true)
-            BeginTextCommandSetBlipName("STRING")
+            local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
+            SetBlipSprite(blip, v.blip.sprite or 473)
+            SetBlipScale(blip, 0.7)
+            SetBlipColour(blip, v.blip.colour or 40)
+            SetBlipDisplay(blip, 4)
+            SetBlipAsShortRange(blip, true)
+            BeginTextCommandSetBlipName('STRING')
             AddTextComponentString(v.label)
-            EndTextCommandSetBlipName(piBlip)
+            EndTextCommandSetBlipName(blip)
+            built.blips[#built.blips + 1] = blip
         end
 
-        lib.zones.poly({
-            points  = v.zones.points,
+        built.zones[#built.zones + 1] = lib.zones.poly({
+            points = v.zones.points,
             thickness = v.zones.thickness,
-            onEnter = function ()
-                if not utils.JobCheck({ job = Target.groups }) then return end
+            onEnter = function()
+                if not utils.JobCheck({ job = Config.PoliceImpound.Target.groups }) then return end
                 utils.drawtext('show', v.label:upper(), 'warehouse')
                 radFunc.create({
-                    id = "open_garage_pi",
-                    label = locale("garage.open"),
-                    icon = "warehouse",
-                    event = "mri_Qgarage:radial:open_policeimpound",
-                    args = {
-                        label = v.label,
-                    }
+                    id = 'open_garage_pi',
+                    label = locale('garage.open'),
+                    icon = 'warehouse',
+                    event = 'mri_Qgarage:radial:open_policeimpound',
+                    args = { label = v.label }
                 })
             end,
-            onExit = function ()
+            onExit = function()
                 utils.drawtext('hide')
-                radFunc.remove("open_garage_pi")
+                radFunc.remove('open_garage_pi')
             end
         })
     end
-end)
+end
+
+CreateThread(buildImpound)
+AddEventHandler('mri_Qgarage:client:settingsApplied', buildImpound)
 
 QG.impound = { open = openpoliceImpound, closePreview = deletePreviewVehicle }
 exports('openpoliceImpound', openpoliceImpound)
