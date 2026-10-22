@@ -118,14 +118,29 @@ local function startClearanceTest(ghost, minDim, maxDim)
         rot.x, rot.y, rot.z, 2, SHAPE_ALL, ghost, 4)
 end
 
+--- Surface under a spot the admin marked: props count (a helipad is often one), and the saved height
+--- is the fallback when nothing is hit
+local function markedGround(pose, ignore)
+    local probe = StartExpensiveSynchronousShapeTestLosProbe(pose.x, pose.y, pose.z + 1.5, pose.x, pose.y, pose.z - 3.0, 1 | 16, ignore or 0, 4)
+    local _, hit, at = GetShapeTestResult(probe)
+    return hit == 1 and at.z or pose.z
+end
+
 --- Would this model fit at this pose (ground found under it)? Blocks for a few frames.
 ---@param model integer
 ---@param pose vector4 x, y, near-ground z, heading
 ---@param ignore integer? entity left out of the test
+---@param marked boolean? a garage spot the admin placed: only another vehicle blocks it (a rotor's box touches
+--- the helipad's rails and walls, and the admin already chose the place)
 ---@return boolean free
 ---@return vector3? origin where the vehicle origin goes, sitting on the ground
-function Ghost.isSpotFree(model, pose, ignore)
-    local found, groundZ = GetGroundZFor_3dCoord(pose.x, pose.y, pose.z + 2.0, false)
+function Ghost.isSpotFree(model, pose, ignore, marked)
+    local found, groundZ
+    if marked then
+        found, groundZ = true, markedGround(pose, ignore)
+    else
+        found, groundZ = GetGroundZFor_3dCoord(pose.x, pose.y, pose.z + 2.0, false)
+    end
     if not found then return false end
 
     local minDim, maxDim = GetModelDimensions(model)
@@ -137,7 +152,7 @@ function Ghost.isSpotFree(model, pose, ignore)
     local cz = groundZ + size.z / 2 + GROUND_CLEARANCE / 2
 
     local test = StartShapeTestBox(cx, cy, cz, size.x, size.y, size.z - GROUND_CLEARANCE,
-        0.0, 0.0, pose.w, 2, SHAPE_ALL, ignore or 0, 4)
+        0.0, 0.0, pose.w, 2, marked and 2 or SHAPE_ALL, ignore or 0, 4)
     for _ = 1, 30 do
         local status, blocked = GetShapeTestResult(test)
         if status ~= 1 then

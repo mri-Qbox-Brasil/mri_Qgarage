@@ -1,6 +1,6 @@
 fx_version 'cerulean'
 game 'gta5'
-version '2.4.1'
+version '2.5.0'
 author 'MRI Qbox Brasil'
 description 'Garage system with purchasable instanced interiors for Qbox (QBCore-compatible via qbx_core)'
 
@@ -50,6 +50,7 @@ files {
     'modules/admin/polyzone.lua',
     'modules/admin/spawnpoint.lua',
     'modules/admin/pedcreator.lua',
+    'modules/fleet/look.lua',
     'modules/interior/valet.lua',
     -- sub-módulos NUI da garagem (require pelo garage/client.lua)
     'modules/garage/preview.lua',

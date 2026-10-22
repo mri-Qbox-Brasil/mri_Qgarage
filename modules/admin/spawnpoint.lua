@@ -177,6 +177,8 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
             DisableControlAction(0, 175, true)
             DisableControlAction(0, 73, true)
             DisableControlAction(0, 176, true)
+            DisableControlAction(0, 191, true) -- enter
+            DisableControlAction(0, 201, true)
             DisableControlAction(0, 14, true)
             DisableControlAction(0, 15, true)
             DisableControlAction(0, 172, true)
@@ -282,7 +284,8 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
 
             SetEntityHeading(curVehicle, heading)
 
-            if IsDisabledControlJustPressed(0, 176) then
+            -- Enter is 191 (176 is the phone select and does not always fire)
+            if IsDisabledControlJustPressed(0, 191) or IsDisabledControlJustPressed(0, 201) or IsDisabledControlJustPressed(0, 176) then
                 if required and #vc < 1 then
                     utils.notify(locale('garage.spawnpoint_required'), "error", 8000)
                 else
@@ -323,7 +326,7 @@ function spawnPoint.create(zone, required, existingPoint, vehicleTypes)
                     ::next::
                 end
             end
-            Wait(1)
+            Wait(0)
         end
         Rail.finish()
     end)

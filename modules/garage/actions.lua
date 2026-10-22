@@ -89,6 +89,26 @@ RegisterNUICallback('vehicleAction_sell', function(data, cb)
     cb({ ok = ok == true, msg = msg })
 end)
 
+--- Members of the job online, for a boss giving a car of the owned fleet
+RegisterNUICallback('fleetMembers', function(data, cb)
+    cb({ members = lib.callback.await('mri_Qgarage:cb_server:fleetMembers', false, currentGarageName(data)) or {} })
+end)
+
+--- A boss gives a car of the owned fleet to a member, or back to everyone (no citizenid)
+RegisterNUICallback('fleetAssign', function(data, cb)
+    if type(data) ~= 'table' or not tonumber(data.unit) then return cb({ ok = false, msg = locale('garage.veh_data_invalid') }) end
+    local citizenid = type(data.citizenid) == 'string' and data.citizenid or nil
+    local ok, msg = lib.callback.await('mri_Qgarage:cb_server:fleetAssign', false, currentGarageName(data), tonumber(data.unit), citizenid)
+    if ok and QG.fleetUnits and QG.fleetUnits[tonumber(data.unit)] then
+        QG.fleetUnits[tonumber(data.unit)].citizenid = citizenid
+    end
+    cb({
+        ok = ok == true,
+        msg = ok and locale(citizenid and 'fleet.given' or 'fleet.taken_back') or msg,
+        mine = citizenid ~= nil and citizenid == fw.player.citizenid,
+    })
+end)
+
 --- NUI: mark an on-street vehicle on the player's GPS.
 RegisterNUICallback('locateVehicle', function(data, cb)
     SetNuiFocus(false, false)

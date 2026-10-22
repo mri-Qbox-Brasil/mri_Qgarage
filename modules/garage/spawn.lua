@@ -10,7 +10,7 @@ local isSpawning = false
 local TAKEOUT_DISTANCE <const> = 15.0
 
 --- Spawn Vehicle
----@param data {model: string, plate: string?, coords: vector4, garage: string?}
+---@param data {model: string, plate: string?, coords: vector4, garage: string?, look: table?, unit: integer?}
 ---@param depot boolean? out of the garage and gone: pays the impound fee (charged only if the spawn works)
 ---@param walkIn boolean? scene take out: the server warps the player in, no parking progress bar
 ---@param onArrive fun(veh: number)? runs the moment the real car reaches this client
@@ -26,7 +26,7 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
 
     local spawned
     local success, errorMsg = pcall(function()
-        local vehEntity, info, fleetPlate
+        local vehEntity, info, fleetPlate, fleetPerf
         if data.plate then
             vehEntity, info = utils.takeOutVehicle({
                 plate = data.plate,
@@ -37,7 +37,7 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
                 warp = walkIn or Config.SpawnInVehicle,
             })
         else
-            vehEntity, fleetPlate = utils.createPlyVeh(data.model, data.coords, data.garage, walkIn or Config.SpawnInVehicle)
+            vehEntity, fleetPlate, fleetPerf = utils.createPlyVeh(data.model, data.coords, data.garage, walkIn or Config.SpawnInVehicle, data.look, data.unit)
         end
         if not vehEntity then return end
         spawned = vehEntity
@@ -47,9 +47,12 @@ local function spawnvehicle(data, depot, walkIn, onArrive)
             utils.handVehicle(vehEntity, info)
         else
             -- fleet car: the server already gave the key, announced again once the fleet plate lands
+            -- a car of an owned fleet comes back with the fuel and dents it was stored with
+            local unit = data.unit and QG.fleetUnits and QG.fleetUnits[data.unit]
             SetVehicleOnGroundProperly(vehEntity)
-            utils.setFuel(vehEntity, 100)
-            utils.syncFleetKeys(vehEntity, fleetPlate)
+            utils.setFuel(vehEntity, unit and tonumber(unit.fuel) or 100)
+            if unit and unit.deformation then (require 'modules.lib.deformation').set(vehEntity, unit.deformation) end
+            utils.syncFleetKeys(vehEntity, fleetPlate, fleetPerf)
         end
 
         if walkIn then return end
@@ -81,8 +84,9 @@ Spawn.spawnvehicle = spawnvehicle
 ---@param model string
 ---@param plate string? to show the ghost with the car's own paint
 ---@return vector4?
-local function pickTakeoutCoords(model, plate)
-    local coords = Ghost.placeVehicle({ model = model, props = plate and (vehCache:get(plate) or {}).mods, maxDistance = TAKEOUT_DISTANCE })
+---@param props table? a fleet car's look
+local function pickTakeoutCoords(model, plate, props)
+    local coords = Ghost.placeVehicle({ model = model, props = props or plate and (vehCache:get(plate) or {}).mods, maxDistance = TAKEOUT_DISTANCE })
     if not coords then utils.notify(locale('garage.takeout_cancelled'), 'inform') end
     return coords
 end
@@ -114,6 +118,8 @@ local function takeOutWalkIn(data, depot)
         plate = data.plate,
         coords = spot,
         garage = currentGarageName(data),
+        look = data.look,
+        unit = data.unit,
     }, depot, true, function(v) Preview.swapTo(v, data.plate) end)
     stopWatch()
 
@@ -140,6 +146,12 @@ local function takeOut(data, depot)
         return utils.notify(locale('garage.veh_data_invalid'), 'error')
     end
     if fleet then data.plate = nil end
+    if type(data.look) ~= 'table' then data.look = nil end
+    -- a garage with spots hands cars out only on them (the screen already greys the button out)
+    if Preview.spotsFull() then
+        destroyPreview()
+        return utils.notify(locale('garage.spots_full'), 'error')
+    end
 
     local mode = Config.TakeoutMode
     local fleetMode = Config.FleetTakeoutMode
@@ -149,9 +161,9 @@ local function takeOut(data, depot)
     local spot = Preview.onGarageSpot() and Preview.spot()
     destroyPreview()
 
-    local coords = spot or pickTakeoutCoords(data.model, data.plate)
+    local coords = spot or pickTakeoutCoords(data.model, data.plate, fleet and Preview.fleetProps(currentGarageName(data), data.model, data.look, data.unit) or nil)
     if coords then
-        spawnvehicle({ model = data.model, plate = data.plate, coords = coords, garage = currentGarageName(data) }, depot)
+        spawnvehicle({ model = data.model, plate = data.plate, coords = coords, garage = currentGarageName(data), look = data.look, unit = data.unit }, depot)
     end
     vehCache:clear()
 end

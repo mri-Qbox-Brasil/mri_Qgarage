@@ -15,6 +15,9 @@ in-game admin panel.
   key fob.
 - **Street parking:** park the car anywhere from the radial; it stays there through restarts until
   someone drives it. See [Street parking](#street-parking).
+- **Job fleet:** service cars per grade with livery, extras and colors set on the car in game,
+  plates in sequence, performance level and a limit out at once; or cars owned by the job that keep
+  their tuning and damage, which the boss gives to members. See [Job fleet](#job-fleet).
 - **Discord logs** by category (store and take out, money, impound, admin, parking).
 - **Police impound** with fines, release date and payment by the owner.
 - **Admin panel:** `/admingarage`, or a tab inside `mri_Qadmin`. Create and edit garages, zones
@@ -94,8 +97,6 @@ Garages tab of `mri_Qadmin` (permission `mri_Qgarage.admin`).
   - depot fee: one price for every vehicle, or per vehicle type;
   - police impound: on or off, highest fine, jobs with the minimum grade, lots drawn in the world
     with name and blip, go there;
-  - job vehicle shop: per job, the NPC (placed with a ghost, the wheel picks the model), where the
-    car appears, the vehicles with name, ready-made price, plate start and the grades that buy;
   - interiors: open to players or not, and how long the entry scene takes;
   - storing with passengers: they step out with the driver, or storing is refused while another
     player is inside;
@@ -109,6 +110,47 @@ Garages tab of `mri_Qadmin` (permission `mri_Qgarage.admin`).
   a duplicate name, a zone with fewer than 3 points or a missing permission comes back as an error
   and nothing changes. World tools (zone, NPC, slots, points) hide the panel and bring it back when
   finished or cancelled.
+
+### Job fleet
+
+A job garage lists service cars (Fleet tab). Each player takes one at a time: taking another brings
+the last one back, and storing it returns it to the fleet.
+
+The plate is set once for the whole garage: a start of up to 4 letters, then random digits or the
+lowest free number in sequence (`POL001`, `POL002`...), shared by every car of the fleet. A number is
+free again when its car is stored or gone. Left empty, the start comes from the job: its short name
+(`LSPD`, `EMS`), the initials of a longer one (`Real Estate` is `RE`) or its first 3 letters (`Taxi` is `TAX`).
+
+Each car of the list opens to:
+
+- **Minimum grade** in the garage's job.
+- **Look:** "Set up in game" puts the car in front of you. Arrows change the livery and pick an extra,
+  Space turns it on or off, Q/E change the primary color and Shift+Q/E the secondary, the wheel turns
+  the car, Enter saves. Only what the model has shows up. Every car of that entry comes out like that.
+- **Performance:** stock, half or fully tuned (engine, brakes, transmission, suspension, armor and
+  turbo at the top or the middle of what the model has).
+- **Out at the same time:** no limit or a total for the whole job (1, 2, 3, 5, 10).
+
+"Players pick livery and extras" (per garage) adds a Look panel (key L) to the garage screen: the
+player changes the livery and extras on the preview car, starting from the look set by the admin;
+the colors stay the job's. The server applies the look, the plate and the key when it creates the car.
+
+**Fleet type** (per garage):
+
+- **Lent** (default): a fresh car with the look above comes out each time; what is changed on it is
+  gone when it is stored.
+- **Owned by the job:** each car is a row of `mri_qgarage_fleet` with its own plate. "How many the job
+  owns" (per model, 1 to 20) creates or removes the cars, free ones first. Storing keeps the tuning,
+  livery, fuel and damage, so a car tuned at the mechanic comes back tuned. The look and performance of
+  the panel only apply to a car that never left. A car lost on the street goes back with what it had
+  when last stored. A player takes one car at a time and stores it before taking another.
+- **Giving a car:** the job's boss (`isboss`) presses G on a car of the garage screen and picks a
+  member online, or the job (everyone). Only that member sees it as theirs and takes it out; the rest
+  see "With <name>". Leaving the job gives the car back to everyone.
+- **Buying a car:** the boss presses C, picks a model of the fleet and holds Enter. The price is the
+  server vehicle list, paid from the job account in the bank: Renewed-Banking on Qbox (ps-banking
+  answers by that name too), qb-banking or qb-management on QBCore. No bank running, no button: the
+  admin sets how many in the panel.
 
 ## Interiors
 
@@ -141,8 +183,10 @@ stays home. Admins still edit and test interiors in the panel, which shows the n
   and red when something is in the way. Scroll or left/right rotate, E, Enter or left click place it,
   X, Backspace or right click cancel.
 - **Garage with spots:** the car is shown on the first free spot that fits its type (a boat on a
-  boat spot) and comes out there in both modes, with no ghost to place. When every spot is taken it
-  falls back to the stage around the player.
+  boat spot) and comes out there in both modes, with no ghost to place. When every spot of that type
+  is taken, the car is shown on the first one (the car parked there is hidden for that player while the
+  screen is open) and the take out button reads "Spots taken": it never comes out elsewhere. Only a
+  garage with no spot for that type uses the stage around the player.
 - **Storing:** the camera goes to the driver side, the player switches the car off, steps out,
   walks a few steps and locks it with the key fob; the car fades and the server removes it.
 - At night (fading in from 18h to 20h and out from 5h to 7h) the preview car gets showroom lights

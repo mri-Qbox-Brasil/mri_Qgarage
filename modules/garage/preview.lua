@@ -12,6 +12,7 @@ local Preview = {}
 local VehicleShow = nil
 local previewSpot = nil -- kept while the garage is open, so switching cars doesn't move the stage
 local stageOnSpot = false -- the preview stands on one of the garage's spots
+local stageFull = false -- every spot of this type is taken: shown on one, not taken out
 local stageKind = nil     -- vehicle type of that spot (a boat spot is not a car spot)
 local stageToken = 0    -- bumps on every swap and close, stale fades and loads stop
 local stage = { open = false, hidingPed = false, browsing = false }
@@ -112,35 +113,69 @@ local function startStageLights()
     end)
 end
 
---- First free spot of the open garage for this model's type: the car is shown and handed out there
+--- First free spot of the open garage for this model's type: the car is shown and handed out there.
+--- With every spot of the type taken, the first one comes back as full (shown there, never taken out)
 ---@return vector4? spot
+---@return boolean? full
 local function garageSpot(model, kind)
     local spots = QG.currentGarage and QG.currentGarage.spawnpoint
     if type(spots) == 'vector4' then spots = { spots } end -- a house garage has one spot
     if type(spots) ~= 'table' then return end
     local models = GarageZone[QG.currentGarage.garage] and GarageZone[QG.currentGarage.garage].spawnPointVehicle or {}
+    local taken
     for i, s in ipairs(spots) do
         local spotModel = models[i]
         local fits = not spotModel or utils.getCategoryByClass(GetVehicleClassFromName(spotModel)) == kind
         if fits and tonumber(s.x) and tonumber(s.y) and tonumber(s.z) then
             local pose = vec4(s.x + 0.0, s.y + 0.0, s.z + 0.0, (tonumber(s.w) or 0) + 0.0)
-            local free, origin = Ghost.isSpotFree(model, pose, cache.ped)
-            if free then return vec4(origin.x, origin.y, origin.z, pose.w) end
+            local free, origin = Ghost.isSpotFree(model, pose, cache.ped, true)
+            if free then return vec4(origin.x, origin.y, origin.z, pose.w), false end
+            taken = taken or (origin and vec4(origin.x, origin.y, origin.z, pose.w))
         end
     end
+    return taken, taken ~= nil
 end
 
---- Where the preview car stands and which side the camera takes, chosen together: a free spot of
---- the garage when it has spots, else around the player, keeping the player out of frame if it can
+--- Every spot is taken and the preview stands on a parked car: that car is hidden for this player while
+--- the screen shows the spot (refreshed every half second, hidden every frame)
+local function hideParked(spot)
+    CreateThread(function()
+        local near, scanAt = {}, 0
+        while stage.open and stageFull and previewSpot == spot do
+            if GetGameTimer() >= scanAt then
+                scanAt = GetGameTimer() + 500
+                near = {}
+                local reach = 3.0
+                if VehicleShow and DoesEntityExist(VehicleShow) then
+                    local minDim, maxDim = GetModelDimensions(GetEntityModel(VehicleShow))
+                    reach = math.max(maxDim.x - minDim.x, maxDim.y - minDim.y) / 2
+                end
+                for _, v in ipairs(GetGamePool('CVehicle')) do
+                    -- preview cars are local (not networked): the one fading out keeps its fade
+                    if v ~= VehicleShow and NetworkGetEntityIsNetworked(v) and #(GetEntityCoords(v) - spot.xyz) <= reach and not IsPedInVehicle(cache.ped, v, false) then near[#near + 1] = v end
+                end
+            end
+            for i = 1, #near do
+                if near[i] ~= VehicleShow and DoesEntityExist(near[i]) then SetEntityLocallyInvisible(near[i]) end
+            end
+            Wait(0)
+        end
+    end)
+end
+
+--- Where the preview car stands and which side the camera takes, chosen together: a spot of the
+--- garage when it has spots for this type (never anywhere else, even all taken), else around the
+--- player, keeping the player out of frame if it can
 ---@return vector4 spot
 ---@return number yaw
 ---@return boolean playerOut
 ---@return boolean onSpot
+---@return boolean? full
 local function planStage(model, kind)
-    local onSpot = garageSpot(model, kind)
+    local onSpot, full = garageSpot(model, kind)
     if onSpot then
         local yaw, playerOut = Cam.planShot(model, onSpot)
-        return onSpot, yaw, playerOut, true
+        return onSpot, yaw, playerOut, true, full
     end
     local ped = cache.ped
     local heading = GetEntityHeading(ped) + 90.0
@@ -192,7 +227,7 @@ local function destroyPreview(dropCar)
             fadeEntity(VehicleShow, GetEntityAlpha(VehicleShow), 0, Scene.carFadeOut, stageToken, true)
         end
     end
-    VehicleShow, previewSpot, stageOnSpot, stageKind = nil, nil, false, nil
+    VehicleShow, previewSpot, stageOnSpot, stageKind, stageFull = nil, nil, false, nil, false
 
     -- the player comes back mid-motion, while the eye follows the camera
     if stage.hidingPed then
@@ -271,6 +306,33 @@ function Preview.watchSwap(plate)
 end
 
 local BOARD_TIMEOUT <const> = 8000
+local DOOR_DRIVER <const>, DOOR_PASSENGER <const> = 0, 1
+
+--- Nothing stands where the ped opens the driver's door (wall, car on the next spot)
+---@return boolean
+local function driverDoorClear(veh)
+    local p = GetEntryPositionOfDoor(veh, DOOR_DRIVER)
+    if #p < 1.0 then return false end
+    local handle = StartShapeTestCapsule(p.x, p.y, p.z + 0.3, p.x, p.y, p.z + 1.4, 0.3, 1 | 2 | 16, veh, 7)
+    local status, hit = 1, 0
+    local deadline = GetGameTimer() + 500
+    while status == 1 and GetGameTimer() < deadline do
+        status, hit = GetShapeTestResult(handle)
+        if status == 1 then Wait(0) end
+    end
+    return status == 2 and hit ~= 1
+end
+
+local function fadePed(ped, from, to, ms)
+    local start = GetGameTimer()
+    while true do
+        local k = math.min((GetGameTimer() - start) / ms, 1.0)
+        SetEntityAlpha(ped, math.floor(from + (to - from) * k), false)
+        if k >= 1.0 then break end
+        Wait(0)
+    end
+    if to >= 255 then ResetEntityAlpha(ped) end
+end
 
 --- The character walks into the preview car under the showroom camera, nothing in the way;
 --- warped in if the walk does not make it. Returns false when there is no preview car
@@ -286,7 +348,19 @@ function Preview.board()
     SetEntityNoCollisionEntity(ped, veh, true)
 
     if not IsPedInAnyVehicle(ped, false) then
-        TaskEnterVehicle(ped, veh, BOARD_TIMEOUT, -1, 1.0, 1, 0)
+        -- from the passenger side, or with the driver's door blocked, the enter task takes the passenger
+        -- door and slides across: the ped fades out and comes back at the driver's door (or straight in the seat)
+        local pos = GetEntityCoords(ped)
+        local clear = driverDoorClear(veh)
+        local driverSide = #(pos - GetEntryPositionOfDoor(veh, DOOR_DRIVER)) <= #(pos - GetEntryPositionOfDoor(veh, DOOR_PASSENGER))
+        local flag = 1 -- walk to the door
+        if not clear then flag = 16 elseif not driverSide then flag = 3 end -- 16 into the seat, 3 at the door
+        if flag ~= 1 then fadePed(ped, 255, 0, 150) end
+        TaskEnterVehicle(ped, veh, BOARD_TIMEOUT, -1, 1.0, flag, 0)
+        if flag ~= 1 then
+            Wait(0)
+            fadePed(ped, 0, 255, 250)
+        end
         local deadline = GetGameTimer() + BOARD_TIMEOUT
         while GetGameTimer() < deadline and not IsPedInVehicle(ped, veh, false) do
             DisableAllControlActions(0)
@@ -297,6 +371,11 @@ function Preview.board()
     if not IsPedInVehicle(ped, veh, false) then TaskWarpPedIntoVehicle(ped, veh, -1) end
     SetEntityCollision(veh, false, false)
     return true
+end
+
+--- Every spot of this type is taken: the car comes out nowhere, the screen says so
+function Preview.spotsFull()
+    return stageFull
 end
 
 --- Where the preview car stands now (the walk-in take out spawns the real car right there)
@@ -312,6 +391,34 @@ end
 --- The preview stands on a spot of the garage: the car comes out there, no ghost to place
 function Preview.onGarageSpot()
     return stageOnSpot
+end
+
+--- Fleet entry of a garage by model
+---@return FleetEntry?
+local function fleetEntry(garage, model)
+    local gz = garage and GarageZone[garage]
+    for _, e in ipairs(utils.fleetOf(gz and gz.vehicles)) do
+        if e.model == model then return e end
+    end
+end
+
+--- Props of a fleet car as it leaves: the job's look (a car of an owned fleet: how it was stored), with the
+--- player's livery and extras where the garage lets them
+---@param unit integer? the car of an owned fleet
+---@return table?
+function Preview.fleetProps(garage, model, look, unit)
+    local e = fleetEntry(garage, model)
+    if not e then return end
+    local gz = GarageZone[garage]
+    local saved = unit and QG.fleetUnits and QG.fleetUnits[unit]
+    if saved and saved.mods then
+        local props = lib.table.deepclone(saved.mods)
+        if gz.fleetLook and look then
+            for k, v in pairs(utils.fleetProps(utils.fleetLookMerge(nil, look))) do props[k] = v end
+        end
+        return props
+    end
+    return utils.fleetProps(gz.fleetLook and utils.fleetLookMerge(e.look, look) or e.look)
 end
 
 RegisterNUICallback('closeUI', function(data, cb)
@@ -339,9 +446,10 @@ RegisterNUICallback('previewVehicle', function(data, cb)
     local yaw, playerOut
     -- a boat in a garage with car and boat spots moves to a boat spot
     if first or (stageOnSpot and kind ~= stageKind) then
-        local spot, y, out, onSpot = planStage(model, kind)
-        previewSpot, stageOnSpot, stageKind = spot, onSpot, kind
+        local spot, y, out, onSpot, full = planStage(model, kind)
+        previewSpot, stageOnSpot, stageKind, stageFull = spot, onSpot, kind, full == true
         if first then yaw, playerOut = y, out end
+        if stageFull then hideParked(spot) end
     end
     -- another car was picked while this one loaded
     if token ~= stageToken then return cb({}) end
@@ -358,7 +466,7 @@ RegisterNUICallback('previewVehicle', function(data, cb)
     FreezeEntityPosition(veh, true)
     SetVehicleDoorsLocked(veh, 2)
 
-    if data.plate then
+    if data.plate and not data.fleet then
         local callbackData = vehCache:get(data.plate) or lib.callback.await('mri_Qgarage:cb_server:getvehiclePropByPlate', false, data.plate)
         if callbackData and DoesEntityExist(veh) then
             vehCache:set(data.plate, callbackData)
@@ -372,9 +480,23 @@ RegisterNUICallback('previewVehicle', function(data, cb)
             end
         end
     end
+    if data.fleet and DoesEntityExist(veh) then
+        local garage = QG.currentGarage and QG.currentGarage.garage
+        local props = Preview.fleetProps(garage, vehName, data.look, data.unit)
+        if props and next(props) then lib.setVehicleProperties(veh, props) end
+        local saved = data.unit and QG.fleetUnits and QG.fleetUnits[data.unit]
+        if saved and saved.mods then
+            SetVehicleEngineHealth(veh, (tonumber(saved.engine) or 1000) + 0.0)
+            SetVehicleBodyHealth(veh, (tonumber(saved.body) or 1000) + 0.0)
+            if saved.deformation then Deformation.set(veh, saved.deformation) end
+        else
+            local e = fleetEntry(garage, vehName)
+            utils.applyFleetPerf(veh, e and e.perf)
+        end
+    end
     partsReady = veh
 
-    if token ~= stageToken then return cb({}) end
+    if token ~= stageToken then return cb({ full = stageFull }) end
 
     if first then
         -- the camera glides from the gameplay camera while the car materializes in front of it
@@ -394,7 +516,57 @@ RegisterNUICallback('previewVehicle', function(data, cb)
         utils.createPreviewCam(veh)
     end
 
+    cb({ full = stageFull })
+end)
+
+--- The preview car of that model once its parts are on, nil after a wait
+--- (switching cars asks before the new one exists: the old one is still ready and would answer)
+local function readyPreview(model)
+    local hash = joaat(model)
+    local function ready()
+        return VehicleShow and DoesEntityExist(VehicleShow) and partsReady == VehicleShow and GetEntityModel(VehicleShow) == hash
+    end
+    local deadline = GetGameTimer() + 5000
+    while not ready() and GetGameTimer() < deadline do Wait(50) end
+    return ready() and VehicleShow or nil
+end
+
+--- NUI: what the player may pick on a fleet car (the garage lets them): liveries and extras the model really has
+RegisterNUICallback('fleetLookOptions', function(data, cb)
+    local garage = QG.currentGarage and QG.currentGarage.garage
+    local gz = garage and GarageZone[garage]
+    if not gz or not gz.fleetLook or type(data) ~= 'table' or not fleetEntry(garage, data.model) then return cb(false) end
+    local veh = readyPreview(data.model)
+    if not veh then return cb(false) end
+    local parts = utils.lookParts(veh)
+    if GetEntityModel(veh) ~= joaat(data.model) or not DoesEntityExist(veh) then return cb(false) end
+    local on = {}
+    for _, id in ipairs(parts.extras) do
+        if parts.on[id] then on[#on + 1] = id end
+    end
+    cb({ kind = parts.kind, count = parts.count, livery = parts.livery, extras = parts.extras, on = on })
+end)
+
+--- NUI: the look panel opened (the player steers the camera) or closed (back to the hero shot)
+RegisterNUICallback('fleetLookHold', function(data, cb)
     cb({})
+    require('modules.lib.cam').hold(type(data) == 'table' and data.on == true)
+end)
+
+--- NUI: the player drags (turn, degrees) or scrolls (zoom) the camera of the look panel
+RegisterNUICallback('fleetLookNudge', function(data, cb)
+    cb({})
+    if type(data) ~= 'table' then return end
+    require('modules.lib.cam').nudge(tonumber(data.yaw) or 0.0, tonumber(data.zoom) or 0.0, tonumber(data.pitch) or 0.0)
+end)
+
+--- NUI: the player's livery and extras on the preview car
+RegisterNUICallback('fleetLookApply', function(data, cb)
+    cb({})
+    local veh = VehicleShow
+    if type(data) ~= 'table' or not veh or not DoesEntityExist(veh) then return end
+    local props = utils.fleetProps(utils.fleetLookOf(data))
+    lib.setVehicleProperties(veh, props)
 end)
 
 --- NUI: trunk + glovebox items of the selected vehicle

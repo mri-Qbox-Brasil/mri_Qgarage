@@ -4,6 +4,51 @@ local Menu = {}
 local Scene = lib.loadJson('data.scene')
 local Preview = require 'modules.garage.preview'
 
+--- Cars of an owned fleet for the garage screen: each one with its plate, how it was stored and who holds it
+---@return table[] list
+---@return boolean boss gives cars to members
+---@return boolean buy can buy cars with the job's money
+local function ownedList(data)
+    local res = lib.callback.await('mri_Qgarage:cb_server:fleetUnits', false, data.garage) or {}
+    local lookChoice = GarageZone[data.garage] and GarageZone[data.garage].fleetLook == true
+    local list = {}
+    QG.fleetUnits = {}
+    for _, u in ipairs(res.units or {}) do
+        local vehicleType = utils.getCategoryByClass(GetVehicleClassFromName(u.model))
+        if lib.table.contains(data.type, vehicleType) then
+            QG.fleetUnits[u.unit] = u
+            local brand, name = fw.getVehicleNameParts(u.model)
+            list[#list + 1] = {
+                model = u.model,
+                plate = u.plate,
+                unit = u.unit,
+                fleet = true,
+                owned = true,
+                lookChoice = lookChoice,
+                owner = u.owner,
+                mine = u.mine,
+                vehicle_name = fw.getVehicleName(u.model),
+                brand = brand,
+                model_name = name,
+                -- given to someone else or already on the street: shown, not taken
+                state = (u.out or (u.owner and not u.mine)) and 0 or 1,
+                onStreet = u.out,
+                engine = u.engine or 1000,
+                body = u.body or 1000,
+                fuel = u.fuel or 100,
+                depotprice = 0,
+                impound = false
+            }
+        end
+    end
+    -- the car given to this player comes first
+    table.sort(list, function(a, b)
+        if a.mine ~= b.mine then return a.mine == true end
+        return a.plate < b.plate
+    end)
+    return list, res.boss == true, res.buy == true
+end
+
 --- Open Garage
 ---@param data GarageVehicleData
 local function openMenu(data)
@@ -34,9 +79,14 @@ local function openMenu(data)
 
     local vehicleList = {}
 
-    if data.vehicles then
+    QG.fleetUnits = nil
+    local fleetBoss, fleetBuy = false, false
+    if data.vehicles and utils.fleetOwned(GarageZone[data.garage]) then
+        vehicleList, fleetBoss, fleetBuy = ownedList(data)
+    elseif data.vehicles then
         -- fleet of a job garage: only what the player's grade reaches and the garage's vehicle types
         local grade = data.job and utils.fleetGrade(data.job, fw.player.job) or math.huge
+        local lookChoice = GarageZone[data.garage] and GarageZone[data.garage].fleetLook == true
         for _, e in ipairs(utils.fleetOf(data.vehicles)) do
             local vehicleType = utils.getCategoryByClass(GetVehicleClassFromName(e.model))
             if grade >= e.grade and lib.table.contains(data.type, vehicleType) then
@@ -44,6 +94,7 @@ local function openMenu(data)
                 vehicleList[#vehicleList + 1] = {
                     model = e.model,
                     fleet = true,
+                    lookChoice = lookChoice,
                     vehicle_name = fw.getVehicleName(e.model),
                     brand = brand,
                     model_name = name,
@@ -112,6 +163,8 @@ local function openMenu(data)
         garage = data.garage,
         data = vehicleList,
         config = garageConfig,
+        fleetBoss = fleetBoss,
+        fleetBuy = fleetBuy,
         scene = Scene,
         isAdmin = false
     })
@@ -119,6 +172,28 @@ local function openMenu(data)
     QG.currentGarage = data
 end
 Menu.openMenu = openMenu
+
+--- NUI: models the boss can buy for the owned fleet, their prices and the job's balance
+RegisterNUICallback('fleetShop', function(_, cb)
+    local garage = QG.currentGarage and QG.currentGarage.garage
+    local shop = garage and lib.callback.await('mri_Qgarage:cb_server:fleetShop', false, garage)
+    if shop then
+        for _, m in ipairs(shop.models) do m.name = fw.getVehicleName(m.model) end
+    end
+    cb(shop or false)
+end)
+
+--- NUI: the boss buys one more car; the list comes back with it
+RegisterNUICallback('fleetBuy', function(data, cb)
+    local current = QG.currentGarage
+    if not current or type(data) ~= 'table' or type(data.model) ~= 'string' then return cb({ ok = false }) end
+    local ok, msg = lib.callback.await('mri_Qgarage:cb_server:fleetBuy', false, current.garage, data.model)
+    if ok then
+        local list = ownedList(current)
+        SendNUIMessage({ action = 'setVehicles', data = list })
+    end
+    cb({ ok = ok == true, msg = msg })
+end)
 
 --- NUI: native frontend sound for a UI moment (kinds in data/sounds.json)
 RegisterNUICallback('uiSound', function(data, cb)

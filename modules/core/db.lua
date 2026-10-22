@@ -46,6 +46,24 @@ CreateThread(function()
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
     ]])
 
+    -- cars of an owned fleet (fleetMode 'owned'): each one keeps its plate, tuning and damage
+    MySQL.query.await([[
+        CREATE TABLE IF NOT EXISTS `mri_qgarage_fleet` (
+          `id` INT AUTO_INCREMENT PRIMARY KEY,
+          `garage` VARCHAR(128) NOT NULL,
+          `model` VARCHAR(64) NOT NULL,
+          `plate` VARCHAR(8) NOT NULL,
+          `mods` LONGTEXT DEFAULT NULL,
+          `deformation` LONGTEXT DEFAULT NULL,
+          `fuel` INT NOT NULL DEFAULT 100,
+          `engine` INT NOT NULL DEFAULT 1000,
+          `body` INT NOT NULL DEFAULT 1000,
+          `citizenid` VARCHAR(64) DEFAULT NULL,
+          UNIQUE KEY `plate` (`plate`),
+          KEY `garage` (`garage`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    ]])
+
     for _, c in ipairs(COLUMNS) do
         local exists = MySQL.scalar.await('SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', { c[1], c[2] })
         if not exists then MySQL.query.await(('ALTER TABLE `%s` ADD `%s` %s'):format(c[1], c[2], c[3])) end

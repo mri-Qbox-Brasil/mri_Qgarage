@@ -110,20 +110,57 @@ local function gameplayPose()
     return { pos = pos, look = pos + dir * 10.0, fov = GetGameplayCamFov() }
 end
 
+--- Player control (fleet look panel and editor): turn, tilt and zoom, eased every frame so they glide
+local detail = { yaw = 0.0, pitch = 0.0, distance = 1.0, drift = 1.0 }
+local heroShift = cam.CONFIG.SHIFT_X -- composition of the whole-car shot; a shot without side panels centers the car
+local holding = false -- the player steers: no drift, and their own ped stays out of the shot
+local userYaw, userPitch, userZoom = 0.0, 0.0, 1.0
+
+local function wrap(deg)
+    return (deg + 180.0) % 360.0 - 180.0
+end
+
+local function easeDetail(dt)
+    local k = 1.0 - math.exp(-dt * 5.0)
+    detail.yaw = detail.yaw + wrap((cam.yaw or 0.0) + userYaw - detail.yaw) * k
+    detail.pitch = lerp(detail.pitch, userPitch, k)
+    detail.distance = lerp(detail.distance, userZoom, k)
+    detail.drift = lerp(detail.drift, holding and 0.0 or 1.0, k)
+end
+
+--- The player takes the camera (true) or hands it back to the hero shot (false: turn and zoom start over)
+---@param on boolean
+function cam.hold(on)
+    holding = on and true or false
+    if not holding then userYaw, userPitch, userZoom = 0.0, 0.0, 1.0 end
+end
+
+--- The player turns (degrees), tilts (degrees, up is positive) and zooms (share) the shot
+function cam.nudge(dYaw, dZoom, dPitch)
+    userYaw = wrap(userYaw + (dYaw or 0.0))
+    userPitch = math.min(math.max(userPitch + (dPitch or 0.0), -40.0), 80.0)
+    userZoom = math.min(math.max(userZoom + (dZoom or 0.0), 0.45), 1.6)
+end
+
 --- Pose of the shot this frame: drift, composition shift and handheld sway
-local function shotPose(f, yaw, t, tanV, tanH)
-    local drift = cam.CONFIG.DRIFT * math.sin(t * 2 * math.pi / cam.CONFIG.DRIFT_PERIOD)
-    local pos, look = poseAt(f, yaw + drift)
+local function shotPose(f, t, tanV, tanH)
+    local drift = cam.CONFIG.DRIFT * detail.drift * math.sin(t * 2 * math.pi / cam.CONFIG.DRIFT_PERIOD)
+    f = { center = f.center, distance = f.distance * detail.distance, height = f.height, heading = f.heading }
+    -- the tilt moves the camera on a sphere around the point, from just above the ground to over the roof
+    local radius = math.sqrt(f.distance ^ 2 + f.height ^ 2)
+    local elevation = math.min(math.max(math.atan(f.height, f.distance) + math.rad(detail.pitch), math.rad(3.0)), math.rad(82.0))
+    f.distance, f.height = radius * math.cos(elevation), radius * math.sin(elevation)
+    local pos, look = poseAt(f, detail.yaw + drift)
 
     -- aim left of and below the car so it lands right of center, above the carousel
     local fwd = look - pos
     local right = vec3(fwd.y, -fwd.x, 0.0) / #fwd.xy
-    look = look - right * (f.distance * tanH * cam.CONFIG.SHIFT_X) - vec3(0.0, 0.0, f.distance * tanV * cam.CONFIG.SHIFT_Y)
+    look = look - right * (f.distance * tanH * heroShift) - vec3(0.0, 0.0, f.distance * tanV * cam.CONFIG.SHIFT_Y * detail.distance)
 
     local s = cam.CONFIG.SWAY
     pos = pos + vec3(math.sin(t * 1.3) * s, math.sin(t * 0.9 + 1.0) * s, math.sin(t * 1.1 + 2.0) * s * 0.6)
     look = look + vec3(math.sin(t * 0.7 + 0.5) * s * 0.6, math.sin(t * 1.2) * s * 0.6, 0.0)
-    return pos, look
+    return pos, look, f.center
 end
 
 --- Glide from one pose to another with ease and a crane arc
@@ -171,12 +208,21 @@ function cam.create(entity, opts)
     SetCamFov(handle, intro.from.fov)
     RenderScriptCams(true, false, 0, true, true)
 
+    holding, userYaw, userPitch, userZoom = false, 0.0, 0.0, 1.0
+    heroShift = opts.shiftX or cam.CONFIG.SHIFT_X
+    detail.yaw, detail.pitch, detail.distance, detail.drift = cam.yaw, 0.0, 1.0, 1.0
+
     CreateThread(function()
         local started = GetGameTimer()
+        local last = started
+        local fit -- distance the camera keeps from what it looks at, shortened by walls and objects in between
 
         while DoesCamExist(handle) and (cam.session == session or session.outro) do
             local now = GetGameTimer()
             local t = (now - started) / 1000.0
+            local dt = (now - last) / 1000.0
+            easeDetail(dt)
+            last = now
 
             -- glide between framings when the car changes
             local f = cam.target
@@ -194,8 +240,26 @@ function cam.create(entity, opts)
             end
             cam.frame = f
 
-            local pos, look = shotPose(f, cam.yaw, t, tanV, tanH)
+            local pos, look, aim = shotPose(f, t, tanV, tanH)
             local fov = cam.CONFIG.FOV
+
+            -- an obstacle between the car and the camera pulls the camera in front of it (fast in, slow back out)
+            local ray = pos - aim
+            local length = #ray
+            local probe = StartExpensiveSynchronousShapeTestLosProbe(aim.x, aim.y, aim.z, pos.x, pos.y, pos.z, 1 | 2 | 16, cam.entity or 0, 4)
+            local _, hit, hitAt = GetShapeTestResult(probe)
+            local want = hit == 1 and math.max(#(hitAt - aim) - 0.3, 0.8) or length
+            if not fit or (hit ~= 1 and fit >= length - 0.05) then
+                fit = want
+            elseif want < fit then
+                fit = lerp(fit, want, 0.5)
+            else
+                fit = lerp(fit, want, 1.0 - math.exp(-dt * 3.0))
+            end
+            if fit < length - 0.01 then pos = aim + ray / length * fit end
+
+            -- customizing: the player's own ped never stands in the shot
+            if holding or detail.drift < 0.99 then SetEntityLocallyInvisible(cache.ped) end
 
             if intro then
                 local k = math.min((now - intro.at) / intro.ms, 1.0)

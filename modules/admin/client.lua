@@ -6,6 +6,7 @@ local pedcreator = require 'modules.admin.pedcreator'
 local circleZone = require 'modules.admin.circlezone'
 local polyZone = require 'modules.admin.polyzone'
 local Ghost = require 'modules.lib.ghost'
+local FleetLook = require 'modules.fleet.look'
 
 local PLUGIN_ID <const> = 'garage'
 
@@ -62,6 +63,11 @@ local function buildAdminPayload()
             hideJob = v.impound or v.gang and true or false,
             hideGang = v.impound or v.job and true or false,
             vehicles = utils.fleetOf(v.vehicles),
+            fleetLook = v.fleetLook == true,
+            fleetMode = utils.fleetOwned(v) and 'owned' or nil,
+            fleetPlate = (utils.fleetPlateSaved(v)),
+            fleetPlateAuto = utils.fleetJobPrefix(v.job),
+            fleetNumbered = select(2, utils.fleetPlateSaved(v)),
             points = v.zones and v.zones.points or {},
             spawnPoints = v.spawnPoint or {},
             spawnPointVehicles = v.spawnPointVehicle or {},
@@ -323,6 +329,34 @@ function worldActions.setNpc(k)
     end)
 end
 
+--- Moves a plate saved per car (before it was per garage) onto the garage before the list is rewritten
+local function keepFleetPlate(g)
+    if g.fleetPlate ~= nil then return end
+    local prefix, numbered = utils.fleetPlateSaved(g)
+    g.fleetPlate, g.fleetNumbered = prefix, numbered or nil
+end
+
+--- Fleet car look, set on the car in front of the admin
+function worldActions.fleetLook(k, data)
+    local model = type(data.model) == 'string' and data.model
+    local fleet = utils.fleetOf(GarageZone[k].vehicles)
+    local found
+    for _, e in ipairs(fleet) do
+        if e.model == model then found = e end
+    end
+    if not found then return end
+    local saved, look = FleetLook.edit(model, found.look)
+    if not saved then return end
+    editGarage(k, function(g)
+        local list = utils.fleetOf(g.vehicles)
+        for _, e in ipairs(list) do
+            if e.model == model then e.look = look end
+        end
+        keepFleetPlate(g)
+        g.vehicles = list
+    end, locale('fleet.look_saved'))
+end
+
 function worldActions.teleport(k)
     local points = GarageZone[k].zones and GarageZone[k].zones.points
     if not points or not points[1] then return adminToast(locale('garage.garage_loc_notfound'), "error") end
@@ -462,8 +496,29 @@ end
 function panelActions.setVehicles(k, data)
     editGarage(k, function(g)
         local fleet = utils.fleetOf(data.vehicles)
+        keepFleetPlate(g)
         g.vehicles = next(fleet) and fleet or nil
     end)
+end
+
+--- Plate of every fleet car of the garage
+function panelActions.setFleetPlate(k, data)
+    editGarage(k, function(g)
+        keepFleetPlate(g)
+        if type(data.plate) == 'string' then g.fleetPlate = data.plate end
+        if data.numbered ~= nil then g.fleetNumbered = data.numbered == true or nil end
+        g.fleetPlate = (utils.fleetPlateSaved(g))
+    end)
+end
+
+--- Owned fleet (each car kept with its tuning) or lent (a fresh car each time)
+function panelActions.setFleetMode(k, data)
+    editGarage(k, function(g) g.fleetMode = data.owned == true and 'owned' or nil end)
+end
+
+--- Players pick livery and extras of the fleet car they take out
+function panelActions.setFleetLook(k, data)
+    editGarage(k, function(g) g.fleetLook = data.enabled == true or nil end)
 end
 
 panelCallback('actionGarage', function(data)

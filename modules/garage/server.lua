@@ -121,7 +121,7 @@ lib.callback.register('mri_Qgarage:cb_server:storeVehicle', function (src, netId
 
     local parked = Entity(entity).state.mriParked
     if parked then QG.parking.forget(parked) end
-    if service then QG.fleet.returned(entity) end
+    if service then QG.fleet.returned(entity, condition) end
     -- server side delete works whoever is the network owner; the qbx export also drops persistence
     exports.qbx_core:DeleteVehicle(entity)
     if not service then
@@ -342,7 +342,9 @@ lib.callback.register('mri_Qgarage:cb_server:saveGarage', function(source, label
             { query = 'UPDATE mri_garage_interiors SET garage_label = ? WHERE garage_label = ?', values = { label, oldLabel } },
             { query = 'UPDATE police_impound SET garage = ? WHERE garage = ?', values = { label, oldLabel } },
         })
+        QG.fleet.moved(oldLabel, label)
     end
+    if data == nil then QG.fleet.moved(label) else QG.fleet.sync(label) end
     QG.log('admin', data == nil and 'garage_deleted' or 'garage_saved', source, { { 'garage', oldLabel and ('%s > %s'):format(oldLabel, label) or label } })
     return true
 end)
@@ -540,25 +542,92 @@ RegisterNetEvent('mri_Qgarage:server:takeOutCancel', function()
     rollbackTakeOut(source)
 end)
 
+local unitsBusy = {} -- owned fleet cars being created, so two players never take the same one
+
 --- Fleet car of a job garage: the model must be in its fleet and the player's grade high enough
-lib.callback.register('mri_Qgarage:server:spawnVehicle', function(source, model, coords, garage, walkIn)
+---@param look table? livery and extras the player picked, taken only where the garage lets them
+---@param unit integer? the car of an owned fleet (the garage keeps each one)
+lib.callback.register('mri_Qgarage:server:spawnVehicle', function(source, model, coords, garage, walkIn, look, unit)
     if type(model) ~= 'string' or type(garage) ~= 'string' then return false end
 
     local gz = GarageZone[garage]
     local e = gz and QG.fleet.entry(gz, model)
-    if not e or not canUseGarage(source, gz) or not QG.fleet.allowed(source, gz, e) then return false end
+    if not e or not canUseGarage(source, gz) then return false end
+    local owned = utils.fleetOwned(gz)
+    local row
+    if owned then
+        -- an owned car is never taken back on its own: what was changed on it would be lost
+        if QG.fleet.unitOutBy(source) then return false, locale('fleet.store_first') end
+        local err
+        row, err = QG.fleet.unitFor(source, garage, unit)
+        if not row then return false, err end
+        if row.model ~= model then return false end
+        if unitsBusy[row.id] then return false, locale('garage.already_out') end
+    else
+        if not QG.fleet.allowed(source, gz, e) then return false end
+        if not QG.fleet.hasRoom(source, garage, e) then return false, locale('fleet.limit_reached', e.limit) end
+    end
 
     coords = getSpawnCoords(source, coords, gz)
     if not coords then return false, locale('notify.error.no_parking_spot') end
 
     -- one fleet car per player: taking another brings the last one back
     QG.fleet.recall(source)
-    local plate = QG.fleet.plate(e.plate)
+    local plate, props, perf
+    if owned then
+        local fresh
+        props, fresh = QG.fleet.unitProps(gz, row, e, look)
+        plate, perf = row.plate, fresh and e.perf or nil
+    else
+        plate, perf = QG.fleet.plate(gz), e.perf
+        props = utils.fleetProps(gz.fleetLook and utils.fleetLookMerge(e.look, look) or e.look)
+        props.plate = plate
+    end
     QG.fleet.giveKeys(source, plate)
-    local netId, veh = spawnFor(source, model, coords, { plate = plate }, walkIn == true)
+    if row then unitsBusy[row.id] = true end
+    local netId, veh = spawnFor(source, model, coords, props, walkIn == true)
+    if row then unitsBusy[row.id] = nil end
     if not netId then return false, locale(veh) end
-    QG.fleet.handOut(source, veh, garage, plate)
-    return netId, plate
+    QG.fleet.handOut(source, veh, garage, plate, model, row and row.id)
+    if row then QG.log('garage', 'takeout', source, { { 'plate', plate }, { 'garage', garage } }) end
+    return netId, plate, perf
+end)
+
+--- Cars of an owned fleet for the garage screen, and whether this player is a boss who gives them out
+lib.callback.register('mri_Qgarage:cb_server:fleetUnits', function(src, garage)
+    local gz = type(garage) == 'string' and GarageZone[garage]
+    if not utils.fleetOwned(gz) or not canUseGarage(src, gz) then return { units = {}, boss = false } end
+    local boss = QG.fleet.isBoss(src, gz)
+    -- buying needs a bank with the job's account
+    local buy = boss and QG.fleet.funds(fw.getPlayer(src).job.name) ~= nil
+    return { units = QG.fleet.units(src, garage), boss = boss, buy = buy }
+end)
+
+--- Members of the job online, for a boss giving a car
+lib.callback.register('mri_Qgarage:cb_server:fleetMembers', function(src, garage)
+    local gz = type(garage) == 'string' and GarageZone[garage]
+    if not gz or not QG.fleet.isBoss(src, gz) then return {} end
+    return QG.fleet.members(garage)
+end)
+
+--- A boss gives a car to a member, or back to everyone (no citizenid)
+lib.callback.register('mri_Qgarage:cb_server:fleetAssign', function(src, garage, unit, citizenid)
+    if type(garage) ~= 'string' or (citizenid ~= nil and type(citizenid) ~= 'string') then return false end
+    return QG.fleet.assign(src, garage, unit, citizenid)
+end)
+
+--- Models a boss can buy for the owned fleet, with prices and the job's balance (nil: no bank or not a boss)
+lib.callback.register('mri_Qgarage:cb_server:fleetShop', function(src, garage)
+    local gz = type(garage) == 'string' and GarageZone[garage]
+    if not gz or not canUseGarage(src, gz) then return end
+    return QG.fleet.shop(src, garage)
+end)
+
+--- A boss buys one more car of the fleet with the job's money
+lib.callback.register('mri_Qgarage:cb_server:fleetBuy', function(src, garage, model)
+    local gz = type(garage) == 'string' and GarageZone[garage]
+    if not gz or not canUseGarage(src, gz) then return false end
+    return QG.fleet.buy(src, garage, model)
 end)
 
 --- exports
