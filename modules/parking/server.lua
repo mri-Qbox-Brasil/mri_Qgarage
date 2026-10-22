@@ -49,6 +49,7 @@ CreateThread(function()
         -- players online on a restart asked for the spots before the rows were loaded
         TriggerClientEvent('mri_Qgarage:client:parkedSpot', -1, r.plate, spotOf(rows[r.plate]))
     end
+    QG.parking.ready = true
     publishEnabled()
 end)
 

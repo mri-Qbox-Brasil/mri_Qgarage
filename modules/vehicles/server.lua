@@ -477,3 +477,20 @@ lib.callback.register('mri_Qgarage:cb_server:getoutsideVehicleCoords', function(
     local gc = type(points) == 'table' and points[#points]
     return gc and vec3(gc.x, gc.y, gc.z) or nil
 end)
+
+--- On start, a car marked out that exists nowhere (the server went down with it on the street) goes back to its garage
+CreateThread(function()
+    while not QG.parking.ready do Wait(100) end
+    if QG.settings.get('depot').onRestart ~= 'garage' then return end
+    local onStreet = Vehicles.platesOnStreet()
+    local plates = {}
+    for _, row in ipairs(MySQL.query.await('SELECT plate, fakeplate FROM player_vehicles WHERE state = 0') or {}) do
+        local plate, fake = utils.string.trim(row.plate), row.fakeplate and utils.string.trim(row.fakeplate)
+        if not onStreet[plate] and not (fake and onStreet[fake]) and not QG.parking.isParked(plate) and not (fake and QG.parking.isParked(fake)) then
+            plates[#plates + 1] = row.plate
+        end
+    end
+    if #plates == 0 then return end
+    MySQL.update.await(('UPDATE player_vehicles SET state = 1 WHERE state = 0 AND plate IN (%s)'):format(('?,'):rep(#plates):sub(1, -2)), plates)
+    lib.print.info(('%d vehicle(s) left out returned to their garage'):format(#plates))
+end)

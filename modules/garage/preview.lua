@@ -351,13 +351,21 @@ function Preview.board()
         -- from the passenger side, or with the driver's door blocked, the enter task takes the passenger
         -- door and slides across: the ped fades out and comes back at the driver's door (or straight in the seat)
         local pos = GetEntityCoords(ped)
+        local door = GetEntryPositionOfDoor(veh, DOOR_DRIVER)
         local clear = driverDoorClear(veh)
-        local driverSide = #(pos - GetEntryPositionOfDoor(veh, DOOR_DRIVER)) <= #(pos - GetEntryPositionOfDoor(veh, DOOR_PASSENGER))
-        local flag = 1 -- walk to the door
-        if not clear then flag = 16 elseif not driverSide then flag = 3 end -- 16 into the seat, 3 at the door
-        if flag ~= 1 then fadePed(ped, 255, 0, 150) end
+        local driverSide = #(pos - door) <= #(pos - GetEntryPositionOfDoor(veh, DOOR_PASSENGER))
+        local flag = clear and 1 or 16 -- 1 walks to the nearest door, 16 goes straight into the seat
+        if flag == 16 or not driverSide then
+            fadePed(ped, 255, 0, 150)
+            -- the warp-to-entry flag lets the task pick the nearest door (the passenger's): place the ped ourselves
+            if flag == 1 then
+                local z = math.abs(door.z - pos.z) < 2.0 and pos.z or door.z -- same floor: keep the ped's own root height
+                SetEntityCoordsNoOffset(ped, door.x, door.y, z, false, false, false)
+                SetEntityHeading(ped, GetEntityHeading(veh) - 90.0)
+            end
+        end
         TaskEnterVehicle(ped, veh, BOARD_TIMEOUT, -1, 1.0, flag, 0)
-        if flag ~= 1 then
+        if GetEntityAlpha(ped) < 255 then
             Wait(0)
             fadePed(ped, 0, 255, 250)
         end

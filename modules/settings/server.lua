@@ -54,6 +54,7 @@ local DEFAULTS <const> = {
     },
     depot = {
         prices = seedPrices(),
+        onRestart = 'garage', -- a car left out when the server goes down: 'garage' (back, no fee) or 'depot' (pays the fee)
     },
     policeImpound = {
         enabled = Config.UsePoliceImpound == true,
@@ -183,6 +184,9 @@ local CLEAN <const> = {
         s.groups = cleanGroups(s.groups)
         s.lots = cleanLots(s.lots)
         s.maxFine = math.max(s.maxFine, 1)
+    end,
+    depot = function(s)
+        if s.onRestart ~= 'depot' then s.onRestart = 'garage' end
     end,
     general = function(s)
         if s.takeoutMode ~= 'ghost' then s.takeoutMode = 'walk' end

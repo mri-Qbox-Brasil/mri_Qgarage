@@ -95,6 +95,7 @@ Garages tab of `mri_Qadmin` (permission `mri_Qgarage.admin`).
   - garage actions: transfer, move to another garage, rename and key copy, each on or off with a
     ready-made price, plus the key on take out and the temporary key;
   - depot fee: one price for every vehicle, or per vehicle type;
+  - car left out on a restart: back to its last garage with no fee (default), or to the depot paying the fee. A car parked on the street stays where it is;
   - police impound: on or off, highest fine, jobs with the minimum grade, lots drawn in the world
     with name and blip, go there;
   - interiors: open to players or not, and how long the entry scene takes;
