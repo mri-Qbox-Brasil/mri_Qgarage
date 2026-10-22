@@ -20,6 +20,7 @@ cam.CONFIG = {
     GLIDE_IN = 1300,     --- gameplay camera to the shot
     GLIDE_OUT = 900,     --- shot back to the gameplay camera
     ARC = 1.2,           --- crane rise in the middle of the glides, meters
+    ORBIT_EXTRA = 700,   --- extra ms a glide gets when it goes half way around the car
 }
 
 -- front 3/4 first, then wider and rear angles
@@ -163,11 +164,37 @@ local function shotPose(f, t, tanV, tanH)
     return pos, look, f.center
 end
 
---- Glide from one pose to another with ease and a crane arc
-local function blend(a, b, k)
+local function turnBetween(from, to, e)
+    return from + (((to - from + math.pi) % (2 * math.pi)) - math.pi) * e
+end
+
+local function yawPitch(v)
+    return math.atan(v.y, v.x), math.atan(v.z, #v.xy)
+end
+
+--- Radians the camera goes around the pivot between two poses
+local function orbitTurn(a, b, pivot)
+    local from, to = a.pos - pivot, b.pos - pivot
+    return math.abs(turnBetween(math.atan(from.y, from.x), math.atan(to.y, to.x), 1.0))
+end
+
+--- Glide from one pose to another around the car, with ease and a crane arc: a straight lerp
+--- from behind the player crosses the car and spins the view when the shot is on the far side
+local function blend(a, b, k, pivot)
     local e = easeInOut(k)
-    local pos = a.pos + (b.pos - a.pos) * e + vec3(0.0, 0.0, cam.CONFIG.ARC * math.sin(math.pi * e))
-    return pos, a.look + (b.look - a.look) * e, lerp(a.fov, b.fov, e)
+    local from, to = a.pos - pivot, b.pos - pivot
+    local angle = turnBetween(math.atan(from.y, from.x), math.atan(to.y, to.x), e)
+    local radius = lerp(#from.xy, #to.xy, e)
+    local z = lerp(from.z, to.z, e) + cam.CONFIG.ARC * math.sin(math.pi * e)
+    local pos = pivot + vec3(math.cos(angle) * radius, math.sin(angle) * radius, z)
+
+    local aimA, aimB = a.look - a.pos, b.look - b.pos
+    local yaw0, pitch0 = yawPitch(aimA)
+    local yaw1, pitch1 = yawPitch(aimB)
+    local yaw, pitch = turnBetween(yaw0, yaw1, e), lerp(pitch0, pitch1, e)
+    local reach = lerp(#aimA, #aimB, e)
+    local dir = vec3(math.cos(yaw) * math.cos(pitch), math.sin(yaw) * math.cos(pitch), math.sin(pitch))
+    return pos, pos + dir * reach, lerp(a.fov, b.fov, e)
 end
 
 --- Start the showroom shot on an entity. While it runs, calling it again only re-frames.
@@ -262,16 +289,25 @@ function cam.create(entity, opts)
             if holding or detail.drift < 0.99 then SetEntityLocallyInvisible(cache.ped) end
 
             if intro then
+                local shot = { pos = pos, look = look, fov = fov }
+                if not intro.pivot then
+                    intro.pivot = aim
+                    intro.ms = intro.ms + math.floor(cam.CONFIG.ORBIT_EXTRA * orbitTurn(intro.from, shot, aim) / math.pi)
+                end
                 local k = math.min((now - intro.at) / intro.ms, 1.0)
-                pos, look, fov = blend(intro.from, { pos = pos, look = look, fov = fov }, k)
+                pos, look, fov = blend(intro.from, shot, k, intro.pivot)
                 if k >= 1.0 then intro = nil end
             end
 
             local outro = session.outro
             if outro then
-                outro.from = outro.from or { pos = pos, look = look, fov = fov }
+                local back = gameplayPose()
+                if not outro.from then
+                    outro.from, outro.pivot = { pos = pos, look = look, fov = fov }, aim
+                    outro.ms = outro.ms + math.floor(cam.CONFIG.ORBIT_EXTRA * orbitTurn(outro.from, back, aim) / math.pi)
+                end
                 local k = math.min((now - outro.at) / outro.ms, 1.0)
-                pos, look, fov = blend(outro.from, gameplayPose(), k)
+                pos, look, fov = blend(outro.from, back, k, outro.pivot)
                 if k >= 1.0 then
                     -- the camera now sits on the gameplay camera: handing back is invisible
                     if not cam.session then RenderScriptCams(false, false, 0, true, true) end

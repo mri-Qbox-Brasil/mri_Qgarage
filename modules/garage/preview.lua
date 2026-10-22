@@ -13,7 +13,7 @@ local VehicleShow = nil
 local previewSpot = nil -- kept while the garage is open, so switching cars doesn't move the stage
 local stageOnSpot = false -- the preview stands on one of the garage's spots
 local stageFull = false -- every spot of this type is taken: shown on one, not taken out
-local stageKind = nil     -- vehicle type of that spot (a boat spot is not a car spot)
+local stageKind = nil     -- spot group of the stage (a boat spot is not a car spot)
 local stageToken = 0    -- bumps on every swap and close, stale fades and loads stop
 local stage = { open = false, hidingPed = false, browsing = false }
 local partsReady = nil -- the preview car whose saved parts are already on it (the rating reads them)
@@ -113,6 +113,11 @@ local function startStageLights()
     end)
 end
 
+-- bikes and motorcycles stand on car spots: every spot is saved with a car model
+local function spotGroup(kind)
+    return (kind == 'motorcycle' or kind == 'cycles') and 'car' or kind
+end
+
 --- First free spot of the open garage for this model's type: the car is shown and handed out there.
 --- With every spot of the type taken, the first one comes back as full (shown there, never taken out)
 ---@return vector4? spot
@@ -125,7 +130,7 @@ local function garageSpot(model, kind)
     local taken
     for i, s in ipairs(spots) do
         local spotModel = models[i]
-        local fits = not spotModel or utils.getCategoryByClass(GetVehicleClassFromName(spotModel)) == kind
+        local fits = not spotModel or spotGroup(utils.getCategoryByClass(GetVehicleClassFromName(spotModel))) == spotGroup(kind)
         if fits and tonumber(s.x) and tonumber(s.y) and tonumber(s.z) then
             local pose = vec4(s.x + 0.0, s.y + 0.0, s.z + 0.0, (tonumber(s.w) or 0) + 0.0)
             local free, origin = Ghost.isSpotFree(model, pose, cache.ped, true)
@@ -452,10 +457,10 @@ RegisterNUICallback('previewVehicle', function(data, cb)
     local first = previewSpot == nil
     local kind = utils.getCategoryByClass(GetVehicleClassFromName(model))
     local yaw, playerOut
-    -- a boat in a garage with car and boat spots moves to a boat spot
-    if first or (stageOnSpot and kind ~= stageKind) then
+    -- a boat in a garage with car and boat spots moves to a boat spot, and back
+    if first or spotGroup(kind) ~= stageKind then
         local spot, y, out, onSpot, full = planStage(model, kind)
-        previewSpot, stageOnSpot, stageKind, stageFull = spot, onSpot, kind, full == true
+        previewSpot, stageOnSpot, stageKind, stageFull = spot, onSpot, spotGroup(kind), full == true
         if first then yaw, playerOut = y, out end
         if stageFull then hideParked(spot) end
     end
