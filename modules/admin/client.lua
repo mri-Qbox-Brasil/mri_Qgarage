@@ -110,7 +110,7 @@ local function buildAdminPayload()
     local vehiclesList = {}
     -- the spawn code goes in the label: the search finds it and two models with the same name stop looking duplicated
     for _, v in pairs(QBCore.Shared.Vehicles or {}) do
-        vehiclesList[#vehiclesList + 1] = { label = ('%s · %s'):format(v.name or v.model, v.model), name = v.name or v.model, value = v.model, kind = vehicleKind(v) }
+        vehiclesList[#vehiclesList + 1] = { label = ('%s · %s'):format(v.name or v.model, v.model), name = v.name or v.model, brand = v.brand, value = v.model, kind = vehicleKind(v) }
     end
     table.sort(vehiclesList, function(a, b) return a.label < b.label end)
 

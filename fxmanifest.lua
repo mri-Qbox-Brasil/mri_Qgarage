@@ -1,6 +1,6 @@
 fx_version 'cerulean'
 game 'gta5'
-version '2.6.1'
+version '2.6.2'
 author 'MRI Qbox Brasil'
 description 'Garage system with purchasable instanced interiors for Qbox (QBCore-compatible via qbx_core)'
 
