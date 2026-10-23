@@ -23,6 +23,24 @@ fw = {
     playerLoaded = false
 }
 
+-- the core object is a copy taken at start: vehicles registered at runtime (mri_Qbox) arrive by qbx_core's update event
+local function applyVehicle(model, vehicle)
+    if type(model) == 'string' and QBCore.Shared.Vehicles then QBCore.Shared.Vehicles[model] = vehicle or nil end
+end
+
+if isServer then
+    AddEventHandler('qbx_core:server:onVehicleUpdate', applyVehicle)
+else
+    RegisterNetEvent('qbx_core:client:onVehicleUpdate', applyVehicle)
+    -- qbx_core may still be fetching the runtime changes when the copy was taken
+    CreateThread(function()
+        if GetResourceState('qbx_core') ~= 'started' then return end
+        for model, vehicle in pairs(lib.callback.await('qbx_core:server:getVehicleChanges', false) or {}) do
+            applyVehicle(model, vehicle)
+        end
+    end)
+end
+
 --- Get Money
 ---@param type string
 ---@return integer
