@@ -585,7 +585,18 @@ end)
 --- NUI: trunk + glovebox items of the selected vehicle
 RegisterNUICallback('getVehicleStorage', function(data, cb)
     if type(data) ~= 'table' or type(data.plate) ~= 'string' then return cb(false) end
-    cb(lib.callback.await('mri_Qgarage:cb_server:getVehicleStorage', false, data.plate))
+    local storage = lib.callback.await('mri_Qgarage:cb_server:getVehicleStorage', false, data.plate)
+    if storage then
+        -- ox only keeps client.image on the client
+        local oxItems = exports.ox_inventory:Items() or {}
+        for _, items in pairs(storage) do
+            for _, item in ipairs(items) do
+                local def = oxItems[item.name]
+                item.image = def and def.client and def.client.image or nil
+            end
+        end
+    end
+    cb(storage)
 end)
 
 --- NUI: performance stats (speed/accel/braking/handling/traction) from the previewed vehicle

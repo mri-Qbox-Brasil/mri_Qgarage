@@ -127,6 +127,7 @@ function utils.createTargetPed(model, coords, options)
     
     lib.requestModel(model, 150000)
     local ped = CreatePed(0, model, coords.x, coords.y, coords.z - 1, coords.w, false, false)
+    SetModelAsNoLongerNeeded(model)
     SetEntityInvincible(ped, true)
     SetBlockingOfNonTemporaryEvents(ped, true)
     FreezeEntityPosition(ped, true)

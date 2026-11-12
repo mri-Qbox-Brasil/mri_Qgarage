@@ -1,6 +1,8 @@
 QG.zones = {}
 
 local CreatedZone = {}
+local CreatedPoint = {} ---@type table<string, CPoint> NPC spawn range per garage
+local NPC_DISTANCE = 60.0 -- far enough to see the NPC before reaching the zone
 local zonePeds = {} ---@type table<string, number> garage NPC per zone
 local textShown = {} ---@type table<string, boolean> interaction text per zone
 
@@ -22,16 +24,20 @@ function QG.zones.authorize(key, val)
     return true
 end
 
+local function targetId()
+    return Config.Target == "ox" and "open_garage" or "Open Garage"
+end
+
 function QG.zones.refresh ()
     if not GarageZone or type(GarageZone) ~= "table" then return end
 
     QG.blips.refresh(GarageZone)
     QG.markers.refresh(GarageZone)
     for _, zone in pairs(CreatedZone) do zone:remove() end
-    -- removing a zone skips its onExit, so the NPCs go here
-    local id = Config.Target == "ox" and "open_garage" or "Open Garage"
-    for _, ped in pairs(zonePeds) do utils.removeTargetPed(ped, id) end
-    CreatedZone, zonePeds, textShown = {}, {}, {}
+    for _, point in pairs(CreatedPoint) do point:remove() end
+    -- removing a zone or point skips its onExit, so the NPCs go here
+    for _, ped in pairs(zonePeds) do utils.removeTargetPed(ped, targetId()) end
+    CreatedZone, CreatedPoint, zonePeds, textShown = {}, {}, {}, {}
     QG.zones.currentNpc = nil
 
     for k, v in pairs(GarageZone) do
@@ -69,11 +75,23 @@ function QG.zones.refresh ()
             end
 
             function zoneOptions:onEnter()
+                if zonePeds[k] then QG.zones.currentNpc = zonePeds[k] end -- the (local) garage NPC the valet walks from
+            end
+
+            function zoneOptions:onExit()
+                textShown[k] = nil
+                utils.drawtext('hide')
+                if QG.zones.currentNpc == zonePeds[k] then QG.zones.currentNpc = nil end
+            end
+
+            local pc = v.interaction.coords
+            local point = lib.points.new({ coords = vec3(pc.x, pc.y, pc.z), distance = NPC_DISTANCE })
+            CreatedPoint[k] = point
+
+            function point:onEnter()
                 if not QG.zones.authorize(k, v) then return end
-                local model = v.interaction.model
-                local pc = v.interaction.coords
-                if zonePeds[k] then DeleteEntity(zonePeds[k]) end
-                local ped = utils.createTargetPed(model, pc, {
+                if zonePeds[k] then utils.removeTargetPed(zonePeds[k], targetId()) end
+                local ped = utils.createTargetPed(v.interaction.model, pc, {
                     {
                         name = "open_garage",
                         label = locale('garage.open_garage'),
@@ -85,16 +103,15 @@ function QG.zones.refresh ()
                         distance = 1.5
                     }
                 })
+                -- a refresh during the model load already replaced this point
+                if CreatedPoint[k] ~= point then return utils.removeTargetPed(ped, targetId()) end
                 zonePeds[k] = ped
-                QG.zones.currentNpc = ped -- the (local) garage NPC the valet walks from
+                if CreatedZone[k] and CreatedZone[k].insideZone then QG.zones.currentNpc = ped end
             end
 
-            function zoneOptions:onExit()
-                textShown[k] = nil
-                utils.drawtext('hide')
-                local id = Config.Target == "ox" and "open_garage" or "Open Garage"
-                if zonePeds[k] then utils.removeTargetPed(zonePeds[k], id) end
+            function point:onExit()
                 if QG.zones.currentNpc == zonePeds[k] then QG.zones.currentNpc = nil end
+                if zonePeds[k] then utils.removeTargetPed(zonePeds[k], targetId()) end
                 zonePeds[k] = nil
             end
         elseif v.interaction == "keypressed" then
