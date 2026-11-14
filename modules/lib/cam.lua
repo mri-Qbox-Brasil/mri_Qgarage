@@ -274,7 +274,9 @@ function cam.create(entity, opts)
             local ray = pos - aim
             local length = #ray
             local probe = StartExpensiveSynchronousShapeTestLosProbe(aim.x, aim.y, aim.z, pos.x, pos.y, pos.z, 1 | 2 | 16, cam.entity or 0, 4)
-            local _, hit, hitAt = GetShapeTestResult(probe)
+            local _, hit, hitAt, _, hitEntity = GetShapeTestResult(probe)
+            -- the real car spawns on the preview's spot: a vehicle standing where the shot looks is the car itself, not an obstacle
+            if hit == 1 and hitEntity ~= 0 and IsEntityAVehicle(hitEntity) and #(GetEntityCoords(hitEntity).xy - aim.xy) < 1.5 then hit = 0 end
             local want = hit == 1 and math.max(#(hitAt - aim) - 0.3, 0.8) or length
             if not fit or (hit ~= 1 and fit >= length - 0.05) then
                 fit = want
