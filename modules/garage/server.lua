@@ -493,6 +493,8 @@ lib.callback.register('mri_Qgarage:cb_server:takeOutVehicle', function(source, r
     local netId, veh = spawnFor(source, row.vehicle, coords, props, req.warp)
     platesBusy[row.plate] = nil
     if not netId then return false, locale(veh) end
+    -- km driven, read by mri_mechanic and the mri_Qhud odometer
+    Entity(veh).state:set('mileage', row.drivingdistance / 1000, true)
 
     -- marked out at once, so nobody takes the same car twice while this one is confirmed
     if req.police then

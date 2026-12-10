@@ -118,6 +118,7 @@ function Vehicles.getPlayerVehicleByPlate(plate)
             pv.state,
             pv.depotprice,
             pv.deformation,
+            pv.drivingdistance,
             p.charinfo
         FROM player_vehicles pv LEFT JOIN players p ON pv.citizenid = p.citizenid WHERE pv.plate = ? OR pv.fakeplate = ?
     ]], {plate, plate})
@@ -144,6 +145,7 @@ function Vehicles.getPlayerVehicleByPlate(plate)
             body = v.body,
             state = v.state,
             depotprice = v.depotprice,
+            drivingdistance = tonumber(v.drivingdistance) or 0,
             deformation = v.deformation and json.decode(v.deformation) or nil
         }
     end

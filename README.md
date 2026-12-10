@@ -258,8 +258,12 @@ Server events (`AddEventHandler`):
 'mri_Qgarage:server:vehicleImpounded' -- src, plate, fine, lot
 ```
 
-Mileage reads `player_vehicles.drivingdistance` (meters). `qbx_mechanicjob` counts it when it is
-started; without it the garage counts it.
+Mileage reads `player_vehicles.drivingdistance` (meters), counted by the garage.
+
+A car taken out carries it in `Entity(vehicle).state.mileage` (km): set on take out, live on the driver's
+client and saved every minute. A car that did not come from a garage (dealership, admin) gets it once when someone
+drives it; a car nobody owns has none. mri_Qhud reads it for the odometer, and mri_mechanic uses it instead of its
+own count while the garage runs.
 
 ## How it works
 
